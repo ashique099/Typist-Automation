@@ -323,3 +323,24 @@ def test_plain_ppt_colours(tmp_path):
     assert str(s.background.fill.fore_color.rgb) == "002060"
     runs = [[str(r.font.color.rgb) for r in p.runs] for sh in s.shapes for p in sh.text_frame.paragraphs]
     assert runs[0][0] == "FF0000" and set(runs[1]) == {"C0C0C0"} and set(runs[2]) == {"00FF00"}
+
+
+def test_sections_and_subjective(tmp_path):
+    """Like the team's decks: a 'वस्तुनिष्ट प्रश्न' heading becomes a card slide, a numbered question
+    without options gets its own slide, and 'उत्तर:-' is a label."""
+    from docx import Document
+    from docx.shared import RGBColor
+    from typist.reader import docx_blocks
+    from typist.plainppt import render_plain_deck
+    from pptx import Presentation
+    d = Document()
+    for t in ["वस्तुनिष्ट प्रश्न: -", "4. विऔद्योगीकरण से क्या तात्पर्य है ? [2022AII]"]:
+        r = d.add_paragraph().add_run(t); r.bold = True; r.font.color.rgb = RGBColor(0xC0, 0, 0)
+    d.add_paragraph("उत्तर:- कुटीर उद्योग बंद हो गए।")
+    d.save(tmp_path / "s.docx")
+    _, blocks = docx_blocks(str(tmp_path / "s.docx"))
+    assert [b["type"] for b in blocks] == ["section", "sq", "para"]
+    prs = Presentation(render_plain_deck([{"chapter_title": "", "blocks": blocks}], tmp_path / "s.pptx"))
+    assert len(prs.slides) == 2
+    texts = [sh.text_frame.text for sh in prs.slides[1].shapes if sh.has_text_frame][0]
+    assert texts.startswith("4. विऔद्योगीकरण") and "उत्तर:-" in texts

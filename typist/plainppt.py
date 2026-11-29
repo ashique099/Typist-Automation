@@ -43,6 +43,7 @@ MX, MY = ML, MT
 BOX_W = Emu(W - ML - MR)
 LINE_IN = SIZE * 1.2 / 72             # one line of 120 pt text, in inches (refined from the font below)
 GAP_PT = 18                           # space after each paragraph
+LINE_SPACING = 1.1                    # the team's decks use 1.15-1.5; measurement below scales with it
 HANG = Inches(1.6)                    # hanging indent for "(i)", "•", "(A)" ...
 
 NS_A14 = "http://schemas.microsoft.com/office/drawing/2010/main"
@@ -110,9 +111,9 @@ def _line_in():
     f = _pil_font(False)
     try:
         a, d = f.getmetrics()
-        return max(1.1 * SIZE, a + d) / 72
+        return max(1.1 * SIZE, a + d) / 72 * LINE_SPACING
     except Exception:
-        return SIZE * 1.2 / 72
+        return SIZE * 1.2 / 72 * LINE_SPACING
 
 
 def text_width_in(text, bold=False):
@@ -364,7 +365,7 @@ class PlainDeck:
         if pPr.find(qn("a:buNone")) is None:
             pPr.append(pPr.makeelement(qn("a:buNone"), {}))
         p.space_after = Pt(GAP_PT)
-        p.line_spacing = 1.0
+        p.line_spacing = LINE_SPACING
         self._fill(p, chunk, self.body)
 
     def _fill(self, p, ats, shape):
@@ -416,6 +417,21 @@ class PlainDeck:
         p = tf.paragraphs[0]
         p.alignment = PP_ALIGN.CENTER
         self._fill(p, atoms(text, self.c["topic"], True), tb)
+        self.body = None
+
+    def section_slide(self, text):
+        """'वस्तुनिष्ठ प्रश्न: -' card as in the team's decks: white rounded box, black bold text."""
+        self._new()
+        n = len(text)
+        bw = min(BOX_W, Inches(max(14.0, n * 1.05 + 4)))
+        bh = Inches(4.2)
+        x, y = int((W - bw) / 2), int((H - bh) / 2)
+        b = self.slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, bw, bh)
+        b.fill.solid(); b.fill.fore_color.rgb = RGBColor.from_string("FFFFFF"); b.line.fill.background()
+        b.shadow.inherit = False
+        tf = b.text_frame; tf.word_wrap = True; tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+        p = tf.paragraphs[0]; p.alignment = PP_ALIGN.CENTER
+        self._fill(p, atoms(text, "000000", True), b)
         self.body = None
 
     FIG_MAP = {"000000": WHITE, Style.black: WHITE, Style.blue: GREEN, Style.red: YELLOW,
@@ -585,6 +601,12 @@ def render_plain_deck(parts, out_path, title=None, colors=None):
                     d.topic_slide(text)
                 elif ty == "h2":
                     d.add(atoms(text, c["subtopic"], True), keep_with_next=1)
+                elif ty == "section":
+                    d.section_slide(text)
+                elif ty == "sq":   # subjective question: own slide, question colour, answer follows
+                    d._cont() if d.slide is not None else d._open_body()
+                    for line in str(b.get("q") or "").replace("**", "").split("\n"):
+                        d.add(atoms(line, c["question"], True))
                 elif ty == "mcq":
                     letters = b.get("letters") or list("ABCD")
                     opts = list(zip(letters, [str(o).replace("**", "") for o in b.get("options") or []]))
@@ -629,6 +651,8 @@ def render_plain_deck(parts, out_path, title=None, colors=None):
                                   indent=1)
                 elif ty == "figure":
                     d.figure(b)
+                elif (m := re.match(r"^\**\s*((?:उत्तर|हल)\s*[:：]?\s*[-–]?)\s*\**\s*", text)) and m.group(1).strip():
+                    d.add([(m.group(1).strip() + " ", c["marker"], True, "")] + atoms(text[m.end():], c["text"]))
                 elif text.strip():
                     col = GREEN if colour(b.get("color")) == Style.green else c["text"]
                     lead_in = bool(re.search(r"[–:-]\**\s*$", text)) and i + 1 < len(blocks)

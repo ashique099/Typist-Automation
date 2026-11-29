@@ -255,9 +255,29 @@ def _group_mcqs(blocks):
             out.append(m)
             i = j
             continue
-        out.append(b)
+        out.append(_subjective(blocks, i, b))
         i += 1
     return out
+
+
+_SECTION = re.compile(r"^\W*(वस्तुनिष्[ठट]|विषयनिष्[ठट]|लघु\s*उत्तरीय|दीर्घ\s*उत्तरीय|अति\s*लघु|objective|subjective)", re.I)
+
+
+def _subjective(blocks, i, b):
+    """Section headings -> {"type": "section"}; a numbered question without options (a red
+    heading, or a numbered item followed by "उत्तर") -> {"type": "sq"} on its own slide."""
+    ty, text = b.get("type"), str(b.get("text") or "")
+    if ty in ("h1", "h2", "para") and _SECTION.match(_plain(text)) and len(_plain(text)) < 60:
+        return {"type": "section", "text": _plain(text)}
+    nxt = blocks[i + 1] if i + 1 < len(blocks) else {}
+    answer_next = _plain(str(nxt.get("text") or "")).startswith(("उत्तर", "हल"))
+    if ty == "h1" and _QLINE.match(_plain(text)):
+        return {"type": "sq", "q": text}
+    if ty in ("item", "para") and answer_next:
+        q = f"{b['marker']} {text}" if ty == "item" else text
+        if _QLINE.match(_plain(q)):
+            return {"type": "sq", "q": q.replace("**", "")}
+    return b
 
 
 def _classify(p_el, text, col, blocks, last_caption_fig):
