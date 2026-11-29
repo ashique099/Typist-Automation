@@ -271,7 +271,8 @@ def _subjective(blocks, i, b):
         return {"type": "section", "text": _plain(text)}
     nxt = blocks[i + 1] if i + 1 < len(blocks) else {}
     answer_next = _plain(str(nxt.get("text") or "")).startswith(("उत्तर", "हल"))
-    if ty == "h1" and _QLINE.match(_plain(text)):
+    if ty == "h1" and _QLINE.match(_plain(text)) and nxt.get("type") not in ("h1", "h2", None) \
+            and not _SECTION.match(_plain(str(nxt.get("text") or ""))):
         return {"type": "sq", "q": text}
     if ty in ("item", "para") and answer_next:
         q = f"{b['marker']} {text}" if ty == "item" else text

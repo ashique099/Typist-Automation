@@ -344,3 +344,11 @@ def test_sections_and_subjective(tmp_path):
     assert len(prs.slides) == 2
     texts = [sh.text_frame.text for sh in prs.slides[1].shapes if sh.has_text_frame][0]
     assert texts.startswith("4. विऔद्योगीकरण") and "उत्तर:-" in texts
+
+
+def test_plain_ppt_markup_and_shaping():
+    from typist.plainppt import atoms, heal
+    ats = atoms("**iii. वैश्य** – कुछ **गलत")
+    assert all("**" not in a[0] for a in ats)
+    healed = heal([("उत्तर क", "FFFFFF", True, ""), ("ुंजी", "FFFFFF", False, "")])
+    assert not healed[1][0].startswith("ु")

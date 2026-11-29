@@ -45,6 +45,16 @@ LINE_IN = SIZE * 1.2 / 72             # one line of 120 pt text, in inches (refi
 GAP_PT = 18                           # space after each paragraph
 LINE_SPACING = 1.1                    # the team's decks use 1.15-1.5; measurement below scales with it
 HANG = Inches(1.6)                    # hanging indent for "(i)", "•", "(A)" ...
+SCALE = 1.0          # per-slide font scale: an MCQ that is too tall for one slide is shrunk (never split)
+FRAC_LINES = 1.9     # a line holding a fraction / root equation is about this many lines tall
+
+
+def _sz():
+    return round(SIZE * SCALE)
+
+
+def _lh():
+    return LINE_IN * SCALE
 
 NS_A14 = "http://schemas.microsoft.com/office/drawing/2010/main"
 NS_M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
@@ -111,20 +121,20 @@ def _line_in():
     f = _pil_font(False)
     try:
         a, d = f.getmetrics()
-        return max(1.1 * SIZE, a + d) / 72 * LINE_SPACING
+        return max(1.2 * SIZE, a + d) / 72 * LINE_SPACING
     except Exception:
-        return SIZE * 1.2 / 72 * LINE_SPACING
+        return SIZE * 1.25 / 72 * LINE_SPACING
 
 
 def text_width_in(text, bold=False):
     """Width of text at 120 pt, in inches (1 px at size 120 = 1 pt)."""
     f = _pil_font(bool(bold))
     if f is None:
-        return len(text) * SIZE * 0.5 / 72 * (1.06 if bold else 1.0)
+        return len(text) * SIZE * 0.5 / 72 * (1.06 if bold else 1.0) * SCALE
     try:
-        return f.getlength(text) / 72 * 1.04   # small safety margin for kerning / shaping
+        return f.getlength(text) / 72 * 1.04 * SCALE   # small safety margin for kerning / shaping
     except Exception:
-        return len(text) * SIZE * 0.5 / 72
+        return len(text) * SIZE * 0.5 / 72 * SCALE
 
 
 # ---------------------------------------------------------------- maths ---
@@ -208,7 +218,7 @@ def linear_math(s):
 
 def _omml_xml(s, color, bold):
     """PowerPoint equation (a14:m) for linear markup; runs use Cambria Math in our colour."""
-    rpr = (f'<a:rPr lang="en-US" sz="{SIZE * 100}" b="{1 if bold else 0}" i="0">'
+    rpr = (f'<a:rPr lang="en-US" sz="{_sz() * 100}" b="{1 if bold else 0}" i="0">'
            f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>'
            f'<a:latin typeface="Cambria Math"/><a:cs typeface="Cambria Math"/></a:rPr>')
     inner = re.sub(r"<w:rPr>.*?</w:rPr>", rpr, omml_inner(tex_symbols(s), upright=True))
@@ -225,11 +235,37 @@ def atoms(markup, color=WHITE, bold=False):
             continue
         if tok.startswith("$") and tok.endswith("$") and len(tok) > 1:
             out.append((tok[1:-1], color, bold, "math"))
-        elif tok.startswith("**") and tok.endswith("**"):
+        elif tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
             out.append((tok[2:-2], color, True, ""))
         else:
-            out.append((tok, color, bold, ""))
-    return out
+            tok = tok.replace("**", "")   # an unmatched "**" is docx bold markup, never content
+            if tok:
+                out.append((tok, color, bold, ""))
+    return heal(out)
+
+
+# Devanagari vowel signs / virama etc.  A run boundary in front of one of these (or right after a
+# virama) breaks the syllable into a dotted-circle glyph, so the boundary is moved past them.
+_MARK = re.compile(r"^[\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962\u0963\u200C\u200D]+")
+
+
+def heal(ats):
+    out = [list(a) for a in ats]
+    for i in range(1, len(out)):
+        prev, cur = out[i - 1], out[i]
+        if prev[3] or cur[3]:
+            continue
+        for _ in range(4):
+            m = _MARK.match(cur[0])
+            if m:
+                prev[0] += m.group(0)
+                cur[0] = cur[0][m.end():]
+            elif prev[0].endswith("\u094D") and cur[0][:1].strip():   # virama + consonant = one conjunct
+                prev[0] += cur[0][0]
+                cur[0] = cur[0][1:]
+            else:
+                break
+    return [tuple(a) for a in out if a[0] or a[3]]
 
 
 def _words(ats):
@@ -265,6 +301,11 @@ def wrap_lines(ats, width_in):
     if cur:
         lines.append(cur)
     return lines or [[]]
+
+
+def line_height(ln):
+    tall = any(w[3] == "math" and ("\\frac" in w[0] or "\\sqrt" in w[0]) for w in ln)
+    return _lh() * (FRAC_LINES if tall else 1.0)
 
 
 # ---------------------------------------------------------------- deck ----
@@ -306,7 +347,7 @@ class PlainDeck:
         self._new()
         ats = atoms(heading_markup, self.c["topic"], True)
         n = len(wrap_lines(ats, BOX_W.inches))
-        h = Inches(n * LINE_IN + 0.15)
+        h = Inches(n * _lh() + 0.15)
         tb = self._box(MY, h)
         p = tb.text_frame.paragraphs[0]
         self._fill(p, ats, tb)
@@ -326,7 +367,7 @@ class PlainDeck:
 
     # -- paragraphs
     def _para_height(self, n_lines):
-        return n_lines * LINE_IN + GAP_PT / 72
+        return n_lines * _lh() + GAP_PT / 72
 
     def add(self, ats, indent=0, hang=False, keep_with_next=0):
         """Add one paragraph; splits it between slides when it does not fit."""
@@ -336,9 +377,16 @@ class PlainDeck:
         width = BOX_W.inches - Emu(marl).inches
         lines = wrap_lines(ats, width)
         while lines:
-            room = int((self.avail - self.used - GAP_PT / 72) // LINE_IN)
-            need = len(lines) + keep_with_next
-            if need <= room:
+            hts = [line_height(ln) for ln in lines]
+            free = self.avail - self.used - GAP_PT / 72
+            room, acc = 0, 0.0
+            for h_ in hts:
+                if acc + h_ > free + 1e-6:
+                    break
+                acc += h_
+                room += 1
+            need_h = sum(hts) + keep_with_next * _lh()
+            if need_h <= free + 1e-6:
                 take = len(lines)
             elif room >= 2 and len(lines) > room and not keep_with_next:
                 take = room          # split a long paragraph across slides
@@ -349,7 +397,7 @@ class PlainDeck:
                 continue
             chunk = [w for ln in lines[:take] for w in ln]
             self._emit(chunk, marl, hang)
-            self.used += self._para_height(take)
+            self.used += sum(hts[:take]) + GAP_PT / 72
             lines = lines[take:]
             if lines:
                 self._cont()
@@ -370,7 +418,7 @@ class PlainDeck:
 
     def _fill(self, p, ats, shape):
         merged = []
-        for a in ats:  # join neighbouring text pieces with the same look
+        for a in heal(ats):  # join neighbouring text pieces with the same look
             if merged and a[3] == "" and merged[-1][3] == "" and merged[-1][1:3] == a[1:3]:
                 merged[-1] = (merged[-1][0] + a[0],) + merged[-1][1:]
             else:
@@ -397,7 +445,7 @@ class PlainDeck:
         r = p.add_run()
         r.text = text
         f = r.font
-        f.size, f.bold, f.name = Pt(SIZE), bool(bold), FONT
+        f.size, f.bold, f.name = Pt(_sz()), bool(bold), FONT
         f.color.rgb = RGBColor.from_string(color)
         rpr = r._r.get_or_add_rPr()
         for tag in ("a:ea", "a:cs"):
@@ -409,29 +457,24 @@ class PlainDeck:
 
     # -- special slides
     def title_slide(self, text):
-        self._new()
-        tb = self.slide.shapes.add_textbox(MX, Inches(2), BOX_W, H - Inches(4))
-        tf = tb.text_frame
-        tf.word_wrap = True
-        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-        p = tf.paragraphs[0]
-        p.alignment = PP_ALIGN.CENTER
-        self._fill(p, atoms(text, self.c["topic"], True), tb)
-        self.body = None
+        """Chapter title: the same white rounded card as the section slides."""
+        self.section_slide(text)
 
     def section_slide(self, text):
         """'वस्तुनिष्ठ प्रश्न: -' card as in the team's decks: white rounded box, black bold text."""
         self._new()
-        n = len(text)
-        bw = min(BOX_W, Inches(max(14.0, n * 1.05 + 4)))
-        bh = Inches(4.2)
+        ats = atoms(text, "000000", True)
+        one = sum(_wlen(w) for w in _words(ats))
+        bw = min(BOX_W, Inches(max(14.0, one + 4)))
+        n = len(wrap_lines(ats, Emu(bw).inches - 2))
+        bh = Inches(min(Emu(H - 2 * MT).inches, max(4.2, n * _lh() + 1.6)))
         x, y = int((W - bw) / 2), int((H - bh) / 2)
         b = self.slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, bw, bh)
         b.fill.solid(); b.fill.fore_color.rgb = RGBColor.from_string("FFFFFF"); b.line.fill.background()
         b.shadow.inherit = False
         tf = b.text_frame; tf.word_wrap = True; tf.vertical_anchor = MSO_ANCHOR.MIDDLE
         p = tf.paragraphs[0]; p.alignment = PP_ALIGN.CENTER
-        self._fill(p, atoms(text, "000000", True), b)
+        self._fill(p, ats, b)
         self.body = None
 
     FIG_MAP = {"000000": WHITE, Style.black: WHITE, Style.blue: GREEN, Style.red: YELLOW,
@@ -445,9 +488,9 @@ class PlainDeck:
         if cap:
             ats = atoms(cap, self.c["topic"], True)
             n = len(wrap_lines(ats, BOX_W.inches))
-            tb = self._box(MY, Inches(n * LINE_IN))
+            tb = self._box(MY, Inches(n * _lh()))
             self._fill(tb.text_frame.paragraphs[0], ats, tb)
-            top = MY + Inches(n * LINE_IN + 0.4)
+            top = MY + Inches(n * _lh() + 0.4)
         fw = max(20.0, float(b.get("width") or 250))
         fh = max(20.0, float(b.get("height") or 150))
         avail_w, avail_h = BOX_W, H - top - MB
@@ -562,21 +605,35 @@ def _is_question(blocks, i):
 
 def _mcq(d, q, options, answer="", solution="", number=None, correct=None):
     """One question per slide: question, then options (A)-(D); the correct one in the answer colour."""
+    global SCALE
     c = d.c
-    d._cont() if d.slide is not None else d._open_body()
+    paras = []
     for n, line in enumerate(q.replace("**", "").split("\n")):
         qa = atoms(line, c["question"], True)
         if number is not None and n == 0:
             qa = [(f"{number}. ", c["question"], True, "")] + qa
-        d.add(qa)
+        paras.append((qa, False))
     for k, (letter, o) in enumerate(options):
         right = k in correct if isinstance(correct, (list, tuple)) else k == correct
         col = c["answer"] if right else c["option"]
-        d.add([(f"({letter})", col, False, ""), (" ", col, False, "")] + atoms(o, col), hang=True)
+        paras.append(([(f"({letter})", col, False, ""), (" ", col, False, "")] + atoms(o, col), True))
     if str(answer).strip():
-        d.add([("उत्तर – ", c["marker"], True, "")] + atoms(str(answer), c["answer"]))
+        paras.append(([("उत्तर – ", c["marker"], True, "")] + atoms(str(answer), c["answer"]), False))
     if str(solution).strip():
-        d.add([("हल – ", c["marker"], True, "")] + atoms(str(solution), c["text"]))
+        paras.append(([("हल – ", c["marker"], True, "")] + atoms(str(solution), c["text"]), False))
+    # one MCQ = one slide: shrink the text of this slide until the whole question fits
+    avail = Emu(H - MY - MB).inches
+    for SCALE in (1.0, 0.92, 0.85, 0.78, 0.7, 0.62, 0.55, 0.5):
+        need = sum(sum(line_height(ln) for ln in wrap_lines(a, BOX_W.inches - (Emu(HANG).inches if h else 0)))
+                   + GAP_PT / 72 for a, h in paras)
+        if need <= avail - 0.1:
+            break
+    try:
+        d._cont() if d.slide is not None else d._open_body()
+        for a, h in paras:
+            d.add(a, hang=h)
+    finally:
+        SCALE = 1.0
     d.body = None
 
 
@@ -598,7 +655,12 @@ def render_plain_deck(parts, out_path, title=None, colors=None):
                 if ty == "title":
                     pass
                 elif ty == "h1":
-                    d.topic_slide(text)
+                    nxt = blocks[i + 1] if i + 1 < len(blocks) else {}
+                    if i + 1 >= len(blocks) or nxt.get("type") in ("h1", "mcq", "sq", "section") \
+                            or _is_question(blocks, i + 1):
+                        d.section_slide(text)   # a heading with no body of its own: card, not an empty slide
+                    else:
+                        d.topic_slide(text)
                 elif ty == "h2":
                     d.add(atoms(text, c["subtopic"], True), keep_with_next=1)
                 elif ty == "section":
