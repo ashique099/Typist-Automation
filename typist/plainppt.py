@@ -65,6 +65,13 @@ SUB = str.maketrans("0123456789+-=()naeoxhklmnpst", "₀₁₂₃₄₅₆₇₈
 SUP = str.maketrans("0123456789+-=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ")
 SUB.update({ord("−"): "₋", ord("–"): "₋", ord("¯"): "₋"})
 SUP.update({ord("−"): "⁻", ord("–"): "⁻", ord("¯"): "⁻", ord("∘"): "°", ord("°"): "°", ord("o"): "°"})
+# Unicode super/subscript digits come from different fallback fonts and look uneven ("10⁻¹⁰" reads as
+# "10⁻¹,⁰"), so on the slide they are written as normal characters raised / lowered (baseline offset).
+_ch = lambda v: v if isinstance(v, str) else chr(v)
+_UNSUP = {_ch(v): chr(k) for k, v in SUP.items() if _ch(v) != "°" and chr(k) not in "−–¯∘o"}
+_UNSUB = {_ch(v): chr(k) for k, v in SUB.items() if chr(k) not in "−–¯"}
+_UNSUP["⁻"] = _UNSUB["₋"] = "−"
+_SCRIPT = re.compile("([" + re.escape("".join(_UNSUP)) + "]+|[" + re.escape("".join(_UNSUB)) + "]+)")
 Q_COLOR = "00FF00"   # MCQ question colour (user rule: green)
 
 # Colours a typist can change on the DOCX to PPT page (Plain PPT only).  Keys -> what they paint.
@@ -249,8 +256,14 @@ def atoms(markup, color=WHITE, bold=False):
 _MARK = re.compile(r"^[\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962\u0963\u200C\u200D]+")
 
 
+_STRAY_SPACE = re.compile(r"(?<=[\u0915-\u0939\u0958-\u095F\u093C]) +(?=[\u093E-\u094D\u0901-\u0903])")
+
+
 def heal(ats):
     out = [list(a) for a in ats]
+    for a in out:
+        if not a[3]:
+            a[0] = _STRAY_SPACE.sub("", a[0])
     for i in range(1, len(out)):
         prev, cur = out[i - 1], out[i]
         if prev[3] or cur[3]:
@@ -442,6 +455,18 @@ class PlainDeck:
 
     @staticmethod
     def _run(p, text, color, bold):
+        for piece in _SCRIPT.split(text):
+            if not piece:
+                continue
+            if piece[0] in _UNSUP:
+                PlainDeck._run1(p, "".join(_UNSUP[ch] for ch in piece), color, bold, 30000)
+            elif piece[0] in _UNSUB:
+                PlainDeck._run1(p, "".join(_UNSUB[ch] for ch in piece), color, bold, -25000)
+            else:
+                PlainDeck._run1(p, piece, color, bold, 0)
+
+    @staticmethod
+    def _run1(p, text, color, bold, baseline):
         r = p.add_run()
         r.text = text
         f = r.font
@@ -454,6 +479,8 @@ class PlainDeck:
                 el = rpr.makeelement(qn(tag), {})
                 rpr.append(el)
             el.set("typeface", FONT)
+        if baseline:
+            rpr.set("baseline", str(baseline))
 
     # -- special slides
     def title_slide(self, text):
@@ -585,6 +612,10 @@ class PlainDeck:
 
 
 # ----------------------------------------------------------- rendering ----
+def _plain_text(t):
+    return re.sub(r"\*\*|\$", "", str(t or ""))
+
+
 def _is_option(b):
     return b.get("type") == "item" and bool(_OPTION.match(str(b.get("marker") or "").strip()))
 
@@ -623,7 +654,7 @@ def _mcq(d, q, options, answer="", solution="", number=None, correct=None):
         paras.append(([("हल – ", c["marker"], True, "")] + atoms(str(solution), c["text"]), False))
     # one MCQ = one slide: shrink the text of this slide until the whole question fits
     avail = Emu(H - MY - MB).inches
-    for SCALE in (1.0, 0.92, 0.85, 0.78, 0.7, 0.62, 0.55, 0.5):
+    for SCALE in (1.0, 0.92, 0.85, 0.78, 0.72):   # floor 0.72: smaller is unreadable, it continues instead
         need = sum(sum(line_height(ln) for ln in wrap_lines(a, BOX_W.inches - (Emu(HANG).inches if h else 0)))
                    + GAP_PT / 72 for a, h in paras)
         if need <= avail - 0.1:
@@ -656,7 +687,10 @@ def render_plain_deck(parts, out_path, title=None, colors=None):
                     pass
                 elif ty == "h1":
                     nxt = blocks[i + 1] if i + 1 < len(blocks) else {}
-                    if i + 1 >= len(blocks) or nxt.get("type") in ("h1", "mcq", "sq", "section") \
+                    hint = re.match(r"^\W*(संकेत|नोट|note|hint|उत्तर|हल)", _plain_text(text), re.I)
+                    if hint:
+                        d.add(atoms(text, c["text"]))   # a hint line, not a heading
+                    elif i + 1 >= len(blocks) or nxt.get("type") in ("h1", "mcq", "sq", "section") \
                             or _is_question(blocks, i + 1):
                         d.section_slide(text)   # a heading with no body of its own: card, not an empty slide
                     else:

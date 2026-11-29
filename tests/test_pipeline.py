@@ -253,7 +253,8 @@ def test_plain_ppt_rules(tmp_path):
                   if f.startswith("ppt/slides/slide"))
     assert 'typeface="Utsaah"' in xml and 'sz="12000"' in xml and '<a:srgbClr val="000000"/>' in xml
     assert "a14:m" in xml and "<m:f>" in xml and "mc:Fallback" in xml      # native equation
-    assert unicode_math("SO_4^{2-}") == "SO₄²⁻" and "SO₄²⁻" in xml
+    assert unicode_math("SO_4^{2-}") == "SO₄²⁻"
+    assert 'baseline="-25000"' in xml and 'baseline="30000"' in xml   # scripts as raised / lowered runs
     q = xml[xml.index("प्रश्न का पाठ") - 400: xml.index("प्रश्न का पाठ")]
     assert "00FF00" in q                                                     # MCQ question green
     _, blocks = pptx_blocks(out)
