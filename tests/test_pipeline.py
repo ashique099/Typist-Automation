@@ -353,3 +353,41 @@ def test_plain_ppt_markup_and_shaping():
     assert all("**" not in a[0] for a in ats)
     healed = heal([("उत्तर क", "FFFFFF", True, ""), ("ुंजी", "FFFFFF", False, "")])
     assert not healed[1][0].startswith("ु")
+
+
+def test_class_ppt(tmp_path):
+    """Class PPT (Crash Course design): cards, band, green sub-topics, magenta labels, lists, H₂O."""
+    import docx
+    from docx.shared import RGBColor as DRGB
+    from pptx import Presentation
+    from typist.reader import read_parts
+    from typist.classppt import render_class_deck, chem
+
+    doc = docx.Document()
+    def para(text, red=False):
+        r = doc.add_paragraph().add_run(text)
+        if red:
+            r.font.color.rgb = DRGB(0xEE, 0, 0)
+    para("अध्याय 1: रासायनिक अभिक्रियाएँ", True)
+    para("भौतिक और रासायनिक परिवर्तन", True)
+    para("(क) भौतिक परिवर्तन", True)
+    para("ऐसा परिवर्तन जिसमें कोई नया पदार्थ नहीं बनता।")
+    para("उदाहरण:")
+    for t in ("बर्फ का पिघलना।", "जल का भाप बनना।"):
+        doc.add_paragraph(t, style="List Number")
+    para("रासायनिक समीकरण", True)
+    para("उदाहरण 1:\n2Mg + O2 → 2MgO")
+    src = tmp_path / "n.docx"
+    doc.save(src)
+    out = tmp_path / "c.pptx"
+    render_class_deck(read_parts([("n.docx", str(src))]), str(out), head={"subject": "CHEMISTRY"})
+    prs = Presentation(str(out))
+    xml = "".join(s._element.xml for s in prs.slides)
+    texts = [" ".join(sh.text_frame.text for sh in s.shapes if sh.has_text_frame) for s in prs.slides]
+    assert "अध्याय 1: रासायनिक अभिक्रियाएँ" in texts[0] and "CRASH COURSE" not in texts[0]   # card, no band
+    assert "भौतिक और रासायनिक परिवर्तन" in texts[1]                                       # topic with sub-topics -> card
+    assert "CRASH COURSE" in texts[2] and "CHEMISTRY" in texts[2] and "(क) भौतिक परिवर्तन :-" in texts[2]
+    assert "i. बर्फ" in texts[2] and "ii. जल" in texts[2]
+    assert "▪ रासायनिक समीकरण :-" in " ".join(texts) and "2MgO" in " ".join(texts) and 'baseline="-25000"' in xml
+    assert 'val="FF00FF"' in xml and 'val="00FF00"' in xml
+    assert chem("Al2(SO4)3 + 2H2O") == "Al₂(SO₄)₃ + 2H₂O"

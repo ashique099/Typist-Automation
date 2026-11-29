@@ -168,6 +168,8 @@
     td { border:0; padding:3px 0 } td.hm { display:none }
     .dls { margin-top:6px } #files li { flex-wrap:wrap }
   }
+  #hdrBox { margin-top:18px; border:1px solid var(--line); border-radius:12px; padding:14px 16px 16px; background:var(--soft) }
+  #hdrBox h3 { margin:0 0 4px; font-size:14px }
   #colBox { margin-top:18px; border:1px solid var(--line); border-radius:12px; padding:14px 16px 16px; background:var(--soft) }
   #colBox .sec { display:flex; align-items:center; justify-content:space-between; gap:10px }
   #colBox h3 { margin:0; font-size:14px } #colBox .sec button { all:unset; cursor:pointer; color:var(--blue); font-size:13px; font-weight:600 }
@@ -243,9 +245,17 @@
       <ul id="files"></ul>
       <div class="grid">
         <div><label for="title">Chapter Name (Optional)</label><input id="title" type="text" placeholder="Leave empty to take it from the file"></div>
-        <div id="tplBox"><label for="tpl">PPT Design</label><select id="tpl"><option value="">Plain PPT (Black)</option></select></div>
+        <div id="tplBox"><label for="tpl">PPT Design</label><select id="tpl"><option value="">Plain PPT (Black)</option><option value="@class">Class PPT (Crash Course)</option></select></div>
         <div id="mcqBox"><label for="mcq">Number of MCQs</label>
           <select id="mcq"><option>25</option><option>50</option><option>75</option><option>100</option><option>150</option></select></div>
+      </div>
+      <div id="hdrBox" class="hide">
+        <div class="sec"><h3>Class PPT Top Band</h3></div>
+        <div class="grid">
+          <div><label for="hClass">Class</label><input id="hClass" type="text" placeholder="CLASS 10th"></div>
+          <div><label for="hCourse">Course</label><input id="hCourse" type="text" placeholder="CRASH COURSE"></div>
+          <div><label for="hSubject">Subject</label><input id="hSubject" type="text" placeholder="CHEMISTRY"></div>
+        </div>
       </div>
       <div id="colBox" class="hide">
         <div class="sec"><h3>Plain PPT Colours</h3><button type="button" id="colReset">Reset to Default</button></div>
@@ -384,14 +394,24 @@ async function loadMe() {
   $("#meter").innerHTML = `<b>This Month</b><span>${inr(b.spent_inr)} of ${inr(b.limit_inr)} used</span>
     <div class="track"><i class="${pct >= 100 ? "over" : pct > 80 ? "warn" : ""}" style="width:${pct}%"></i></div>
     <span class="small" style="margin:0">${inr(Math.max(0, b.limit_inr - b.spent_inr))} left</span>`;
-  const sel = $("#tpl"), keep = sel.value || store("tpl") || ""; sel.length = 1;
+  const sel = $("#tpl"), keep = sel.value || store("tpl") || ""; sel.length = 2;
   ME.templates.forEach(t => sel.insertAdjacentHTML("beforeend", `<option value="${esc(t)}">${esc(t)}</option>`));
-  sel.value = ME.templates.includes(keep) ? keep : (ME.templates[0] || "");
+  sel.value = keep === "@class" || ME.templates.includes(keep) ? keep : (ME.templates[0] || "");
   const m = $("#mcq");
   if (!m.dataset.set) { m.dataset.set = 1; m.value = String(ME.default_mcq_count); if (!m.value) m.value = "50"; }
   showColours();
 }
 $("#tpl").onchange = () => { store("tpl", $("#tpl").value); showColours(); };
+// ---- Class PPT top band (CLASS 10th | CRASH COURSE | SUBJECT); remembered on this PC
+const HDR = {hClass: "class", hCourse: "course", hSubject: "subject"};
+Object.keys(HDR).forEach(id => {
+  const el = $("#" + id); el.value = store("hdr_" + id) || "";
+  el.addEventListener("input", () => store("hdr_" + id, el.value));
+});
+function headerValues() {
+  const h = {}; Object.entries(HDR).forEach(([id, k]) => h[k] = $("#" + id).value.trim() || $("#" + id).placeholder);
+  return h;
+}
 
 // ---- Plain PPT colours (only for DOCX to PPT with the Plain design); remembered on this PC
 const ROLES = [["topic", "Topic Heading"], ["subtopic", "Sub-Topic Heading"], ["question", "Question"],
@@ -425,6 +445,7 @@ function drawPreview() {
     <span class="small" style="color:${c("text")}">Preview. Correct answer = the option that is bold in the notes.</span>`;
 }
 function showColours() {
+  $("#hdrBox").classList.toggle("hide", !(task === "ppt" && $("#tpl").value === "@class"));
   const on = task === "ppt" && !$("#tpl").value;
   $("#colBox").classList.toggle("hide", !on);
   if (on) { loadColours(); drawColours(); }
@@ -473,6 +494,7 @@ $("#go").onclick = async () => {
   fd.append("task", task); fd.append("title", $("#title").value);
   fd.append("ppt_template", $("#tpl").value); fd.append("mcq_count", $("#mcq").value);
   if (task === "ppt" && !$("#tpl").value) fd.append("ppt_colors", JSON.stringify(colours));
+  if (task === "ppt" && $("#tpl").value === "@class") fd.append("ppt_header", JSON.stringify(headerValues()));
   try { await api("/api/jobs", {method: "POST", body: fd}); files = []; $("#title").value = ""; drawFiles(); loadToolRecent(); window.Island ? Island.refresh() : toast("Task started", "ok"); }
   catch (err) { toast("Upload failed: " + err.message); }
   go.textContent = "Start"; go.disabled = !files.length || toolOff();

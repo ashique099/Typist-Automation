@@ -389,5 +389,5 @@ def read_parts(files) -> list[dict]:
     for name, path in files:
         low = str(name).lower()
         title, blocks = (pptx_blocks(path) if low.endswith(".pptx") else docx_blocks(path))
-        parts.append({"name": name, "chapter_title": title, "blocks": blocks})
+        parts.append({"name": name, "chapter_title": title, "blocks": blocks, "src": str(path)})
     return parts

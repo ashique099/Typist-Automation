@@ -39,6 +39,7 @@ from typist import usage
 from typist.convert import build_docx, transcribe_all
 from typist.reader import read_parts
 from typist.pptkit import render_deck, render_mcq_deck, render_template_deck
+from typist.classppt import render_class_deck
 
 from . import db
 
@@ -317,8 +318,10 @@ TASKS = {  # dashboard card -> what it accepts
 }
 
 
-def _make_ppt(parts, out, tpl, logo, title, colors=None):
-    if tpl:
+def _make_ppt(parts, out, tpl, logo, title, colors=None, design="", head=None):
+    if design == "@class":   # built-in Class PPT (Crash Course) design
+        render_class_deck(parts, out, title, head)
+    elif tpl:
         render_template_deck(parts, out, tpl, logo, title)
     else:
         render_deck(parts, out, title, colors)
@@ -364,7 +367,8 @@ def run_job(jid, keep_cost=False):
             outputs["notes"] = base
         elif task == "ppt":
             save_usage(step="Building the PPT")
-            _make_ppt(parts, d / "notes.pptx", tpl, logo, m["title"] or None, opts.get("colors"))
+            _make_ppt(parts, d / "notes.pptx", tpl, logo, m["title"] or None, opts.get("colors"),
+                      opts.get("ppt_template", ""), opts.get("header"))
             outputs["ppt"] = base
         else:
             n = int(opts.get("mcq_count") or 50)
@@ -388,7 +392,7 @@ def run_job(jid, keep_cost=False):
 @app.post("/api/jobs")
 async def create_job(request: Request, files: list[UploadFile] = File(...), task: str = Form("notes"),
                      title: str = Form(""), ppt_template: str = Form(""), mcq_count: int = Form(50),
-                     ppt_colors: str = Form("")):
+                     ppt_colors: str = Form(""), ppt_header: str = Form("")):
     u = need_user(request)
     if task not in TASKS:
         raise HTTPException(400, "Unknown task.")
@@ -419,7 +423,13 @@ async def create_job(request: Request, files: list[UploadFile] = File(...), task
     except HTTPException:
         shutil.rmtree(JOBS / jid, ignore_errors=True)
         raise
-    opts = {"task": task, "ppt_template": ppt_template if ppt_template in ppt_templates() else ""}
+    opts = {"task": task, "ppt_template": ppt_template if ppt_template == "@class" or ppt_template in ppt_templates() else ""}
+    if task == "ppt" and opts["ppt_template"] == "@class" and ppt_header:
+        try:  # Class PPT top band, e.g. {"class": "CLASS 10th", "course": "CRASH COURSE", "subject": "CHEMISTRY"}
+            from typist.classppt import header
+            opts["header"] = header(json.loads(ppt_header))
+        except (ValueError, TypeError, AttributeError):
+            pass
     if task == "ppt" and not opts["ppt_template"] and ppt_colors:
         try:  # Plain PPT colours chosen on the page, e.g. {"question": "00FF00"}
             from typist.plainppt import theme, THEME

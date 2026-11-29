@@ -323,6 +323,7 @@ def line_height(ln):
 
 # ---------------------------------------------------------------- deck ----
 class PlainDeck:
+    MX, MY, MB, MT, BOX_W = MX, MY, MB, MT, BOX_W   # margins; a design deck overrides them
     def __init__(self, colors=None):
         self.c = theme(colors)
         global LINE_IN
@@ -347,7 +348,7 @@ class PlainDeck:
         return s
 
     def _box(self, top, height):
-        tb = self.slide.shapes.add_textbox(MX, top, BOX_W, height)
+        tb = self.slide.shapes.add_textbox(self.MX, top, self.BOX_W, height)
         tf = tb.text_frame
         tf.word_wrap = True
         tf.auto_size = None
@@ -359,18 +360,18 @@ class PlainDeck:
         """New slide with the topic heading (yellow, bold) on top and a body box below."""
         self._new()
         ats = atoms(heading_markup, self.c["topic"], True)
-        n = len(wrap_lines(ats, BOX_W.inches))
+        n = len(wrap_lines(ats, self.BOX_W.inches))
         h = Inches(n * _lh() + 0.15)
-        tb = self._box(MY, h)
+        tb = self._box(self.MY, h)
         p = tb.text_frame.paragraphs[0]
         self._fill(p, ats, tb)
-        self._open_body(MY + h + Inches(0.35))
+        self._open_body(self.MY + h + Inches(0.35))
 
     def _open_body(self, top=None):
         if self.slide is None or top is None:
             self._new()
-            top = MY
-        height = H - top - MB
+            top = self.MY
+        height = H - top - self.MB
         self.body = self._box(top, height)
         self.body.text_frame.vertical_anchor = MSO_ANCHOR.TOP
         self.used, self.avail, self._first = 0.0, Emu(height).inches, True
@@ -387,7 +388,7 @@ class PlainDeck:
         if self.body is None:
             self._open_body()
         marl = HANG * (indent + (1 if hang else 0))
-        width = BOX_W.inches - Emu(marl).inches
+        width = self.BOX_W.inches - Emu(marl).inches
         lines = wrap_lines(ats, width)
         while lines:
             hts = [line_height(ln) for ln in lines]
@@ -492,9 +493,9 @@ class PlainDeck:
         self._new()
         ats = atoms(text, "000000", True)
         one = sum(_wlen(w) for w in _words(ats))
-        bw = min(BOX_W, Inches(max(14.0, one + 4)))
+        bw = min(self.BOX_W, Inches(max(14.0, one + 4)))
         n = len(wrap_lines(ats, Emu(bw).inches - 2))
-        bh = Inches(min(Emu(H - 2 * MT).inches, max(4.2, n * _lh() + 1.6)))
+        bh = Inches(min(Emu(H - 2 * self.MT).inches, max(4.2, n * _lh() + 1.6)))
         x, y = int((W - bw) / 2), int((H - bh) / 2)
         b = self.slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, bw, bh)
         b.fill.solid(); b.fill.fore_color.rgb = RGBColor.from_string("FFFFFF"); b.line.fill.background()
@@ -510,19 +511,19 @@ class PlainDeck:
     def figure(self, b):
         """Vector figure on its own slide: caption on top (yellow), shapes redrawn white/green/yellow."""
         self._new()
-        top = MY
+        top = self.MY
         cap = (b.get("caption") or "").strip()
         if cap:
             ats = atoms(cap, self.c["topic"], True)
-            n = len(wrap_lines(ats, BOX_W.inches))
-            tb = self._box(MY, Inches(n * _lh()))
+            n = len(wrap_lines(ats, self.BOX_W.inches))
+            tb = self._box(self.MY, Inches(n * _lh()))
             self._fill(tb.text_frame.paragraphs[0], ats, tb)
-            top = MY + Inches(n * _lh() + 0.4)
+            top = self.MY + Inches(n * _lh() + 0.4)
         fw = max(20.0, float(b.get("width") or 250))
         fh = max(20.0, float(b.get("height") or 150))
-        avail_w, avail_h = BOX_W, H - top - MB
+        avail_w, avail_h = self.BOX_W, H - top - self.MB
         k = min(avail_w / fw, avail_h / fh)
-        ox, oy = MX + (avail_w - fw * k) / 2, top + (avail_h - fh * k) / 2
+        ox, oy = self.MX + (avail_w - fw * k) / 2, top + (avail_h - fh * k) / 2
         E = lambda v: Emu(int(v))
         shapes = self.slide.shapes
         lw = Pt(6)
@@ -653,9 +654,9 @@ def _mcq(d, q, options, answer="", solution="", number=None, correct=None):
     if str(solution).strip():
         paras.append(([("हल – ", c["marker"], True, "")] + atoms(str(solution), c["text"]), False))
     # one MCQ = one slide: shrink the text of this slide until the whole question fits
-    avail = Emu(H - MY - MB).inches
+    avail = Emu(H - d.MY - d.MB).inches
     for SCALE in (1.0, 0.92, 0.85, 0.78, 0.72):   # floor 0.72: smaller is unreadable, it continues instead
-        need = sum(sum(line_height(ln) for ln in wrap_lines(a, BOX_W.inches - (Emu(HANG).inches if h else 0)))
+        need = sum(sum(line_height(ln) for ln in wrap_lines(a, d.BOX_W.inches - (Emu(HANG).inches if h else 0)))
                    + GAP_PT / 72 for a, h in paras)
         if need <= avail - 0.1:
             break
@@ -668,8 +669,8 @@ def _mcq(d, q, options, answer="", solution="", number=None, correct=None):
     d.body = None
 
 
-def render_plain_deck(parts, out_path, title=None, colors=None):
-    d = PlainDeck(colors)
+def render_plain_deck(parts, out_path, title=None, colors=None, deck=None, save=True):
+    d = deck or PlainDeck(colors)
     c = d.c
     current = None
     for part in parts:
@@ -757,6 +758,8 @@ def render_plain_deck(parts, out_path, title=None, colors=None):
                 import traceback
                 traceback.print_exc()
             i += 1
+    if not save:
+        return d
     if not len(d.prs.slides):
         d.title_slide(title or " ")
     d.save(out_path)
