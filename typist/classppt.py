@@ -37,6 +37,7 @@ LOGO = Path(__file__).with_name("assets") / "disha-logo.png"
 BAND_H = Inches(1.56)
 HEADER = {"class": "CLASS 10th", "course": "CRASH COURSE", "subject": ""}
 BAND_FONT = "Impact"
+CARD_SCALE = 1.6        # card text 192 pt
 
 
 def header(h=None):
@@ -74,7 +75,7 @@ class ClassDeck(PlainDeck):
         shape.line.fill.background()
         shape.shadow.inherit = False
 
-    def _label(self, shape, text, color, size=66):
+    def _label(self, shape, text, color, size=78):
         tf = shape.text_frame
         tf.word_wrap = False
         tf.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -125,11 +126,19 @@ class ClassDeck(PlainDeck):
             d = Inches(8.3)
             self.slide.shapes.add_picture(str(LOGO), int((W - d) / 2), Inches(1.9), d, d)
         ats = atoms(text, WHITE, True)
+        pp.SCALE = CARD_SCALE   # the class decks write the card name big, filling the bar
+        try:
+            self._card_bar(ats, W)
+        finally:
+            pp.SCALE = 1.0
+        self.body = None
+
+    def _card_bar(self, ats, W):
         one = sum(pp._wlen(w) for w in pp._words(ats))
-        bw = min(Inches(37), Inches(max(24.0, one + 3)))
+        bw = min(Inches(37.5), Inches(max(26.0, one + 3)))
         n = len(wrap_lines(ats, Emu(bw).inches - 2))
-        bh = Inches(max(6.3, n * _lh() + 2.2))
-        x, y = int((W - bw) / 2), Inches(11.3)
+        bh = Inches(min(9.5, max(6.8, n * _lh() + 1.6)))
+        x, y = int((W - bw) / 2), Inches(10.9)
         shadow = self.slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y + Inches(0.5), bw, bh)
         bar = self.slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, bw, bh)
         for shp, col in ((shadow, "9A0000"), (bar, RED)):
@@ -144,7 +153,6 @@ class ClassDeck(PlainDeck):
         p = tf.paragraphs[0]
         p.alignment = PP_ALIGN.CENTER
         self._fill(p, ats, bar)
-        self.body = None
 
     # the old white-card title / section slides become the red card in this design
     def title_slide(self, text):
