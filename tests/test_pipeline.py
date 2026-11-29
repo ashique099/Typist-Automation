@@ -306,4 +306,20 @@ def test_docx_mcq_lines(tmp_path):
     d.save(tmp_path / "m.docx")
     _, blocks = docx_blocks(str(tmp_path / "m.docx"))
     assert blocks == [{"type": "mcq", "q": "2. आवेश का विमा होता है [2020A]", "letters": list("ABCD"),
-                       "options": ["AT", "AT2", "A", "दोनों (A) तथा (B)"]}]
+                       "options": ["AT", "AT2", "A", "दोनों (A) तथा (B)"], "correct": [0, 3]}]
+
+
+def test_plain_ppt_colours(tmp_path):
+    """Colours chosen on the DOCX to PPT page: background, question, options and the bold (right) option."""
+    from pptx import Presentation
+    from typist.plainppt import render_plain_deck, theme
+    assert theme({"question": "#ff0000", "topic": "bad", "nope": "00FF00"})["question"] == "FF0000"
+    assert theme({"topic": "bad"})["topic"] == "FFFF00"
+    parts = [{"chapter_title": "T", "blocks": [
+        {"type": "mcq", "q": "1. प्रश्न?", "letters": list("ABCD"), "options": ["a", "b", "c", "d"], "correct": [1]}]}]
+    out = render_plain_deck(parts, tmp_path / "c.pptx", colors={"background": "002060", "question": "FF0000",
+                                                                "option": "C0C0C0", "answer": "00FF00"})
+    s = Presentation(out).slides[1]
+    assert str(s.background.fill.fore_color.rgb) == "002060"
+    runs = [[str(r.font.color.rgb) for r in p.runs] for sh in s.shapes for p in sh.text_frame.paragraphs]
+    assert runs[0][0] == "FF0000" and set(runs[1]) == {"C0C0C0"} and set(runs[2]) == {"00FF00"}

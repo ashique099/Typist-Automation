@@ -55,6 +55,29 @@ SUP = str.maketrans("0123456789+-=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼�
 SUB.update({ord("−"): "₋", ord("–"): "₋", ord("¯"): "₋"})
 SUP.update({ord("−"): "⁻", ord("–"): "⁻", ord("¯"): "⁻", ord("∘"): "°", ord("°"): "°", ord("o"): "°"})
 Q_COLOR = "00FF00"   # MCQ question colour (user rule: green)
+
+# Colours a typist can change on the DOCX to PPT page (Plain PPT only).  Keys -> what they paint.
+THEME = {
+    "background": BLACK,   # slide background
+    "topic": YELLOW,       # topic headings (new slide), title slide, figure captions
+    "subtopic": GREEN,     # sub-topic headings
+    "question": Q_COLOR,   # MCQ questions and "प्रश्न" questions
+    "option": WHITE,       # MCQ options (A)-(D)
+    "answer": WHITE,       # the correct option (bold in the notes) and "उत्तर" answers
+    "example": GREEN,      # "उदाहरण" label
+    "marker": YELLOW,      # bullets / numbers, [notes], "उत्तर –" / "हल –" labels
+    "text": WHITE,         # normal text
+}
+
+
+def theme(colors=None):
+    """THEME with the typist's choices on top; anything that is not a 6-digit hex is ignored."""
+    t = dict(THEME)
+    for k, v in (colors or {}).items():
+        v = str(v or "").strip().lstrip("#").upper()
+        if k in t and re.fullmatch(r"[0-9A-F]{6}", v):
+            t[k] = v
+    return t
 _TOK = re.compile(r"(\$[^$]+\$|\*\*[^*]+\*\*)")
 _OPTION = re.compile(r"^\(?([A-Da-d]|[क-घ]|i{1,3}|iv)[.)]$")
 _QNUM = re.compile(r"^(?:Q\.?\s*)?\(?\d{1,3}[.)]$", re.I)
@@ -245,7 +268,8 @@ def wrap_lines(ats, width_in):
 
 # ---------------------------------------------------------------- deck ----
 class PlainDeck:
-    def __init__(self):
+    def __init__(self, colors=None):
+        self.c = theme(colors)
         global LINE_IN
         LINE_IN = _line_in()
         self.prs = Presentation()
@@ -262,7 +286,7 @@ class PlainDeck:
     def _new(self):
         s = self.prs.slides.add_slide(self.layout)
         s.background.fill.solid()
-        s.background.fill.fore_color.rgb = RGBColor.from_string(BLACK)
+        s.background.fill.fore_color.rgb = RGBColor.from_string(self.c["background"])
         self.slide = s
         self.body = None
         return s
@@ -279,7 +303,7 @@ class PlainDeck:
     def topic_slide(self, heading_markup):
         """New slide with the topic heading (yellow, bold) on top and a body box below."""
         self._new()
-        ats = atoms(heading_markup, YELLOW, True)
+        ats = atoms(heading_markup, self.c["topic"], True)
         n = len(wrap_lines(ats, BOX_W.inches))
         h = Inches(n * LINE_IN + 0.15)
         tb = self._box(MY, h)
@@ -391,7 +415,7 @@ class PlainDeck:
         tf.vertical_anchor = MSO_ANCHOR.MIDDLE
         p = tf.paragraphs[0]
         p.alignment = PP_ALIGN.CENTER
-        self._fill(p, atoms(text, YELLOW, True), tb)
+        self._fill(p, atoms(text, self.c["topic"], True), tb)
         self.body = None
 
     FIG_MAP = {"000000": WHITE, Style.black: WHITE, Style.blue: GREEN, Style.red: YELLOW,
@@ -403,7 +427,7 @@ class PlainDeck:
         top = MY
         cap = (b.get("caption") or "").strip()
         if cap:
-            ats = atoms(cap, YELLOW, True)
+            ats = atoms(cap, self.c["topic"], True)
             n = len(wrap_lines(ats, BOX_W.inches))
             tb = self._box(MY, Inches(n * LINE_IN))
             self._fill(tb.text_frame.paragraphs[0], ats, tb)
@@ -422,6 +446,7 @@ class PlainDeck:
             kind = sh.get("shape") or sh.get("type")
             col = colour(sh.get("color"), "000000")
             col = self.FIG_MAP.get(col.upper(), col)
+            col = self.c["text"] if col == WHITE else col   # white lines would vanish on a light background
             num = lambda key, d=0.0: float(sh.get(key, d) or d)
             try:
                 if kind in ("rect", "text", "circle"):
@@ -444,7 +469,7 @@ class PlainDeck:
                         for m in ("margin_left", "margin_right", "margin_top", "margin_bottom"):
                             setattr(tf, m, Emu(20000))
                         size = max(40.0, min(SIZE, num("size", 10) * k / 12700 * 0.9))
-                        tcol = col if kind == "text" else WHITE
+                        tcol = col if kind == "text" else self.c["text"]
                         for n, ln in enumerate(str(sh["text"]).split("\n")):
                             para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
                             para.alignment = PP_ALIGN.CENTER
@@ -519,25 +544,29 @@ def _is_question(blocks, i):
     return len(nxt) == 2 and all(isinstance(x, dict) and _is_option(x) for x in nxt)
 
 
-def _mcq(d, q, options, answer="", solution="", number=None):
-    """One question per slide: question green, options white."""
+def _mcq(d, q, options, answer="", solution="", number=None, correct=None):
+    """One question per slide: question, then options (A)-(D); the correct one in the answer colour."""
+    c = d.c
     d._cont() if d.slide is not None else d._open_body()
     for n, line in enumerate(q.replace("**", "").split("\n")):
-        qa = atoms(line, Q_COLOR, True)
+        qa = atoms(line, c["question"], True)
         if number is not None and n == 0:
-            qa = [(f"{number}. ", Q_COLOR, True, "")] + qa
+            qa = [(f"{number}. ", c["question"], True, "")] + qa
         d.add(qa)
-    for letter, o in options:
-        d.add([(f"({letter})", WHITE, False, ""), (" ", WHITE, False, "")] + atoms(o, WHITE), hang=True)
+    for k, (letter, o) in enumerate(options):
+        right = k in correct if isinstance(correct, (list, tuple)) else k == correct
+        col = c["answer"] if right else c["option"]
+        d.add([(f"({letter})", col, False, ""), (" ", col, False, "")] + atoms(o, col), hang=True)
     if str(answer).strip():
-        d.add([("उत्तर – ", YELLOW, True, "")] + atoms(str(answer), WHITE))
+        d.add([("उत्तर – ", c["marker"], True, "")] + atoms(str(answer), c["answer"]))
     if str(solution).strip():
-        d.add([("हल – ", YELLOW, True, "")] + atoms(str(solution), WHITE))
+        d.add([("हल – ", c["marker"], True, "")] + atoms(str(solution), c["text"]))
     d.body = None
 
 
-def render_plain_deck(parts, out_path, title=None):
-    d = PlainDeck()
+def render_plain_deck(parts, out_path, title=None, colors=None):
+    d = PlainDeck(colors)
+    c = d.c
     current = None
     for part in parts:
         t = (title or part.get("chapter_title") or "").strip()
@@ -555,11 +584,12 @@ def render_plain_deck(parts, out_path, title=None):
                 elif ty == "h1":
                     d.topic_slide(text)
                 elif ty == "h2":
-                    d.add(atoms(text, GREEN, True), keep_with_next=1)
+                    d.add(atoms(text, c["subtopic"], True), keep_with_next=1)
                 elif ty == "mcq":
                     letters = b.get("letters") or list("ABCD")
                     opts = list(zip(letters, [str(o).replace("**", "") for o in b.get("options") or []]))
-                    _mcq(d, str(b.get("q") or ""), opts, b.get("answer", ""), b.get("solution", ""))
+                    _mcq(d, str(b.get("q") or ""), opts, b.get("answer", ""), b.get("solution", ""),
+                         correct=b.get("correct"))
                 elif _is_question(blocks, i):
                     mk = str(b.get("marker") or "").strip()
                     q = (mk + " " if ty == "item" else "") + text
@@ -568,42 +598,39 @@ def render_plain_deck(parts, out_path, title=None):
                         o = blocks[j]
                         opts.append((str(o.get("marker")).strip("().").strip(), str(o.get("text") or "")))
                         j += 1
+                    bold = [k for k, (_, o) in enumerate(opts) if "**" in o]
                     d.body = None
-                    d._cont() if d.slide is not None else d._open_body()
-                    d.add(atoms(q.replace("**", ""), Q_COLOR, True))
-                    for letter, o in opts:
-                        d.add([(f"({letter})", WHITE, False, ""), (" ", WHITE, False, "")] + atoms(o, WHITE),
-                              hang=True)
-                    d.body = None
+                    _mcq(d, q, [(l, o.replace("**", "")) for l, o in opts],
+                         correct=bold if 0 < len(bold) < len(opts) else None)
                     i = j
                     continue
                 elif ty == "item":
                     mk = str(b.get("marker") or "•")
-                    col = GREEN if colour(b.get("color")) == Style.green else WHITE
-                    d.add([(mk, YELLOW, True, ""), (" ", WHITE, False, "")] + atoms(text, col),
+                    col = GREEN if colour(b.get("color")) == Style.green else c["text"]
+                    d.add([(mk, c["marker"], True, ""), (" ", col, False, "")] + atoms(text, col),
                           indent=int(b.get("level") or 0), hang=True)
                 elif ty == "example":
-                    d.add([("उदाहरण – ", GREEN, True, "")] + atoms(text, WHITE))
+                    d.add([("उदाहरण – ", c["example"], True, "")] + atoms(text, c["text"]))
                 elif ty == "note":
                     lab = str(b.get("label") or "NOTE")
-                    d.add([(f"[{lab}] ", YELLOW, True, "")] + atoms(text, WHITE))
+                    d.add([(f"[{lab}] ", c["marker"], True, "")] + atoms(text, c["text"]))
                 elif ty == "qa":
-                    d.add([("प्रश्न – ", GREEN, True, "")] + atoms(str(b.get("q") or ""), GREEN, True),
+                    d.add([("प्रश्न – ", c["question"], True, "")] + atoms(str(b.get("q") or ""), c["question"], True),
                           keep_with_next=1 if str(b.get("a") or "").strip() else 0)
                     if str(b.get("a") or "").strip():
-                        d.add([("उत्तर – ", YELLOW, True, "")] + atoms(str(b.get("a") or ""), WHITE))
+                        d.add([("उत्तर – ", c["marker"], True, "")] + atoms(str(b.get("a") or ""), c["answer"]))
                 elif ty == "compare":
                     for k, pr in enumerate(b.get("pairs") or [], 1):
                         if isinstance(pr, (list, tuple)) and len(pr) >= 2:
-                            d.add([(f"({k})", YELLOW, True, ""), (" ", WHITE, False, ""),
-                                   (f"{b.get('a_title', '')} : ", YELLOW, True, "")] + atoms(str(pr[0]), WHITE),
+                            d.add([(f"({k})", c["marker"], True, ""), (" ", c["text"], False, ""),
+                                   (f"{b.get('a_title', '')} : ", c["marker"], True, "")] + atoms(str(pr[0]), c["text"]),
                                   hang=True)
-                            d.add([(f"{b.get('b_title', '')} : ", GREEN, True, "")] + atoms(str(pr[1]), WHITE),
+                            d.add([(f"{b.get('b_title', '')} : ", c["subtopic"], True, "")] + atoms(str(pr[1]), c["text"]),
                                   indent=1)
                 elif ty == "figure":
                     d.figure(b)
                 elif text.strip():
-                    col = GREEN if colour(b.get("color")) == Style.green else WHITE
+                    col = GREEN if colour(b.get("color")) == Style.green else c["text"]
                     lead_in = bool(re.search(r"[–:-]\**\s*$", text)) and i + 1 < len(blocks)
                     d.add(atoms(text, col, bool(b.get("bold"))), keep_with_next=1 if lead_in else 0)
             except Exception:

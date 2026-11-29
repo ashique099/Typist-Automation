@@ -247,8 +247,12 @@ def _group_mcqs(blocks):
             q = "\n".join([q] + extra)
             opts = blocks[k:j]
             letters = [str(o["marker"]).strip("() ") for o in opts]
-            out.append({"type": "mcq", "q": q.replace("**", "").strip(), "letters": letters,
-                        "options": [_clean_option(l, str(o.get("text") or "")) for l, o in zip(letters, opts)]})
+            m = {"type": "mcq", "q": q.replace("**", "").strip(), "letters": letters,
+                 "options": [_clean_option(l, str(o.get("text") or "")) for l, o in zip(letters, opts)]}
+            bold = [n for n, o in enumerate(opts) if o.get("bold") or "**" in str(o.get("text") or "")]
+            if 0 < len(bold) < len(opts):   # the notes mark the right answer(s) bold (+ highlight)
+                m["correct"] = bold
+            out.append(m)
             i = j
             continue
         out.append(b)
@@ -292,7 +296,10 @@ def _classify(p_el, text, col, blocks, last_caption_fig):
         rest = re.sub(r"^(\*\*)?\s*" + re.escape(mk) + r"\s*(\*\*)?\s*", "", text, count=1)
         if _plain(rest).startswith(mk) or _plain(rest) == _plain(text):  # marker split by bold runs
             rest = re.sub(r"^\s*" + re.escape(mk) + r"\s*", "", rest.replace("**", ""), count=1)
-        blocks.append({"type": "item", "marker": mk, "text": rest})
+        item = {"type": "item", "marker": mk, "text": rest}
+        if "**" in text:   # some bold in it (an MCQ's right answer is bold in the notes)
+            item["bold"] = True
+        blocks.append(item)
     else:
         b = {"type": "para", "text": text.replace("\t", " ")}
         if col == S.green:

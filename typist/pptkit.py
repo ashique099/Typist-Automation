@@ -98,10 +98,11 @@ def add_text(p, text, color=None, bold=False, size=BODY_PT):
     return p
 
 
-def render_deck(parts, out_path, title=None):
-    """Default deck = Plain PPT (black, Utsaah 120, yellow/green/white).  See plainppt.py."""
+def render_deck(parts, out_path, title=None, colors=None):
+    """Default deck = Plain PPT (black, Utsaah 120, yellow/green/white; colours can be changed
+    per task, see plainppt.THEME)."""
     from .plainppt import render_plain_deck
-    return render_plain_deck(parts, out_path, title)
+    return render_plain_deck(parts, out_path, title, colors)
 
 
 # ------------------------------------------------------- template decks ---

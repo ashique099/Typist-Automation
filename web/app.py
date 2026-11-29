@@ -256,6 +256,11 @@ def admin_logout(request: Request):
     return r
 
 
+def _plain_theme():
+    from typist.plainppt import THEME
+    return THEME
+
+
 @app.get("/api/me")
 def me(request: Request):
     u = need_user(request)
@@ -264,6 +269,7 @@ def me(request: Request):
     rate = float(s["usd_to_inr"])
     return {"user": u, "api_key": bool(os.environ.get("ANTHROPIC_API_KEY", "").strip()),
             "templates": ppt_templates(), "default_mcq_count": int(s["default_mcq_count"]),
+            "ppt_theme": _plain_theme(),
             "budget": {"limit_inr": float(s["monthly_budget_inr"]), "spent_inr": round(spend * rate),
                        "spent_usd": round(spend, 2)}}
 
@@ -311,11 +317,11 @@ TASKS = {  # dashboard card -> what it accepts
 }
 
 
-def _make_ppt(parts, out, tpl, logo, title):
+def _make_ppt(parts, out, tpl, logo, title, colors=None):
     if tpl:
         render_template_deck(parts, out, tpl, logo, title)
     else:
-        render_deck(parts, out, title)
+        render_deck(parts, out, title, colors)
 
 
 def run_job(jid, keep_cost=False):
@@ -358,7 +364,7 @@ def run_job(jid, keep_cost=False):
             outputs["notes"] = base
         elif task == "ppt":
             save_usage(step="Building the PPT")
-            _make_ppt(parts, d / "notes.pptx", tpl, logo, m["title"] or None)
+            _make_ppt(parts, d / "notes.pptx", tpl, logo, m["title"] or None, opts.get("colors"))
             outputs["ppt"] = base
         else:
             n = int(opts.get("mcq_count") or 50)
@@ -381,7 +387,8 @@ def run_job(jid, keep_cost=False):
 
 @app.post("/api/jobs")
 async def create_job(request: Request, files: list[UploadFile] = File(...), task: str = Form("notes"),
-                     title: str = Form(""), ppt_template: str = Form(""), mcq_count: int = Form(50)):
+                     title: str = Form(""), ppt_template: str = Form(""), mcq_count: int = Form(50),
+                     ppt_colors: str = Form("")):
     u = need_user(request)
     if task not in TASKS:
         raise HTTPException(400, "Unknown task.")
@@ -413,6 +420,14 @@ async def create_job(request: Request, files: list[UploadFile] = File(...), task
         shutil.rmtree(JOBS / jid, ignore_errors=True)
         raise
     opts = {"task": task, "ppt_template": ppt_template if ppt_template in ppt_templates() else ""}
+    if task == "ppt" and not opts["ppt_template"] and ppt_colors:
+        try:  # Plain PPT colours chosen on the page, e.g. {"question": "00FF00"}
+            from typist.plainppt import theme, THEME
+            chosen = {k: v for k, v in theme(json.loads(ppt_colors)).items() if v != THEME[k]}
+            if chosen:
+                opts["colors"] = chosen
+        except (ValueError, TypeError, AttributeError):
+            pass
     if task == "test":
         opts["mcq_count"] = max(5, min(int(mcq_count or 50), 150))
     db.add_job(jid, u["id"], title.strip()[:120], names, opts)

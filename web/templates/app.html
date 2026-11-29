@@ -168,6 +168,18 @@
     td { border:0; padding:3px 0 } td.hm { display:none }
     .dls { margin-top:6px } #files li { flex-wrap:wrap }
   }
+  #colBox { margin-top:18px; border:1px solid var(--line); border-radius:12px; padding:14px 16px 16px; background:var(--soft) }
+  #colBox .sec { display:flex; align-items:center; justify-content:space-between; gap:10px }
+  #colBox h3 { margin:0; font-size:14px } #colBox .sec button { all:unset; cursor:pointer; color:var(--blue); font-size:13px; font-weight:600 }
+  .cols { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:16px; margin-top:6px }
+  .crow { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:4px 14px }
+  .crow label { margin:10px 0 5px; font-size:12px }
+  .cpick { display:flex; gap:6px } .cpick select { padding:8px 10px; font-size:14px }
+  .cpick input[type=color] { width:42px; height:38px; flex:none; border:1px solid var(--line); border-radius:8px; padding:2px; background:#fff; cursor:pointer }
+  .cprev { border-radius:10px; padding:14px 16px; font-family:"Utsaah","Nirmala UI","Mangal",sans-serif; font-size:17px; line-height:1.5;
+           border:1px solid var(--line); align-self:start; margin-top:10px; min-height:220px }
+  .cprev b, .cprev span { display:block } .cprev .small { font-size:11px; opacity:.7; margin-top:6px }
+  @media (max-width:760px) { .cols { grid-template-columns:1fr } }
 </style>
 </head>
 <body data-island-scope="mine">
@@ -234,6 +246,10 @@
         <div id="tplBox"><label for="tpl">PPT Design</label><select id="tpl"><option value="">Plain PPT (Black)</option></select></div>
         <div id="mcqBox"><label for="mcq">Number of MCQs</label>
           <select id="mcq"><option>25</option><option>50</option><option>75</option><option>100</option><option>150</option></select></div>
+      </div>
+      <div id="colBox" class="hide">
+        <div class="sec"><h3>Plain PPT Colours</h3><button type="button" id="colReset">Reset to Default</button></div>
+        <div class="cols"><div class="crow" id="colRows"></div><div class="cprev" id="colPrev"></div></div>
       </div>
       <div style="margin-top:20px"><button id="go" class="btn" disabled>Start</button></div>
       <div class="hint" id="toolHint"></div>
@@ -348,7 +364,7 @@ function openTool(t) {
   $("#dropText").textContent = T.drop; $("#pick").accept = T.accept;
   $("#tab-tool").dataset.task = t; $("#dz").innerHTML = (DZ[t] || []).map(l => fileIcon(l)).join("") + `<span class="up">↑</span>`;
   $("#tplBox").classList.toggle("hide", !T.tpl); $("#mcqBox").classList.toggle("hide", !T.mcq);
-  drawFiles(); show("tool"); $("#title").focus({preventScroll: true});
+  showColours(); drawFiles(); show("tool"); $("#title").focus({preventScroll: true});
 }
 
 const firstName = n => { const w = String(n || "").trim().split(/\s+/);
@@ -373,8 +389,54 @@ async function loadMe() {
   sel.value = ME.templates.includes(keep) ? keep : (ME.templates[0] || "");
   const m = $("#mcq");
   if (!m.dataset.set) { m.dataset.set = 1; m.value = String(ME.default_mcq_count); if (!m.value) m.value = "50"; }
+  showColours();
 }
-$("#tpl").onchange = () => store("tpl", $("#tpl").value);
+$("#tpl").onchange = () => { store("tpl", $("#tpl").value); showColours(); };
+
+// ---- Plain PPT colours (only for DOCX to PPT with the Plain design); remembered on this PC
+const ROLES = [["topic", "Topic Heading"], ["subtopic", "Sub-Topic Heading"], ["question", "Question"],
+  ["option", "Options (A)–(D)"], ["answer", "Correct Answer"], ["example", "Example Label"],
+  ["marker", "Bullets, Numbers & Labels"], ["text", "Normal Text"], ["background", "Background"]];
+const PRESETS = [["FFFF00", "Yellow"], ["00FF00", "Green"], ["FFFFFF", "White"], ["00FFFF", "Cyan"], ["FFA500", "Orange"],
+  ["FFD700", "Gold"], ["FF66CC", "Pink"], ["FF3B3B", "Red"], ["66B2FF", "Light Blue"], ["99FF99", "Light Green"],
+  ["C0C0C0", "Grey"], ["000000", "Black"], ["002060", "Dark Blue"]];
+let colours = {};
+const defTheme = () => (ME && ME.ppt_theme) || {};
+function loadColours() { let s = {}; try { s = JSON.parse(store("pptColors") || "{}") || {}; } catch (e) {} colours = {...defTheme(), ...s}; }
+function saveColours() { const d = defTheme(), diff = {}; for (const k in colours) if (colours[k] !== d[k]) diff[k] = colours[k]; store("pptColors", JSON.stringify(diff)); }
+const presetOpts = (k, v) => PRESETS.map(([h, n]) => `<option value="${h}"${h === v ? " selected" : ""}>${n}${h === defTheme()[k] ? " (default)" : ""}</option>`).join("")
+  + (PRESETS.some(p => p[0] === v) ? "" : `<option value="${v}" selected>Custom #${v}</option>`);
+function drawColours() {
+  $("#colRows").innerHTML = ROLES.map(([k, l]) => { const v = (colours[k] || "FFFFFF").toUpperCase();
+    return `<div><label for="c_${k}">${l}</label><div class="cpick"><select id="c_${k}" data-k="${k}">${presetOpts(k, v)}</select>
+      <input type="color" data-k="${k}" value="#${v}" title="Pick any colour"></div></div>`; }).join("");
+  drawPreview();
+}
+function drawPreview() {
+  const c = k => "#" + colours[k];
+  $("#colPrev").style.background = c("background");
+  $("#colPrev").innerHTML = `<b style="color:${c("topic")}">विद्युत आवेश (Topic)</b>
+    <span style="color:${c("question")};font-weight:700">1. विद्युत आवेश का S.I. मात्रक क्या है?</span>
+    <span style="color:${c("option")}">(A) अम्पीयर</span><span style="color:${c("answer")}">(B) कूलॉम</span>
+    <span style="color:${c("option")}">(C) वोल्ट</span><span style="color:${c("option")}">(D) ओम</span>
+    <span style="color:${c("subtopic")};font-weight:700">कूलॉम का नियम</span>
+    <span><b style="display:inline;color:${c("marker")}">(i)</b> <span style="display:inline;color:${c("text")}">दो आवेशों के बीच बल…</span></span>
+    <span><b style="display:inline;color:${c("example")}">उदाहरण –</b> <span style="display:inline;color:${c("text")}">…</span></span>
+    <span class="small" style="color:${c("text")}">Preview. Correct answer = the option that is bold in the notes.</span>`;
+}
+function showColours() {
+  const on = task === "ppt" && !$("#tpl").value;
+  $("#colBox").classList.toggle("hide", !on);
+  if (on) { loadColours(); drawColours(); }
+}
+$("#colRows").addEventListener("input", e => {
+  const k = e.target.dataset.k; if (!k) return;
+  const v = e.target.value.replace("#", "").toUpperCase(); colours[k] = v; saveColours();
+  const row = e.target.closest(".cpick"), sel = row.querySelector("select"), pick = row.querySelector("input");
+  if (e.target === sel) pick.value = "#" + v; else sel.innerHTML = presetOpts(k, v);   // keep the picker open while dragging
+  drawPreview();
+});
+$("#colReset").onclick = () => { store("pptColors", "{}"); loadColours(); drawColours(); };
 
 const natural = (a, b) => a.name.localeCompare(b.name, undefined, {numeric: true, sensitivity: "base"});
 function addFiles(fl) {
@@ -410,6 +472,7 @@ $("#go").onclick = async () => {
   files.forEach(f => fd.append("files", f, f.name));
   fd.append("task", task); fd.append("title", $("#title").value);
   fd.append("ppt_template", $("#tpl").value); fd.append("mcq_count", $("#mcq").value);
+  if (task === "ppt" && !$("#tpl").value) fd.append("ppt_colors", JSON.stringify(colours));
   try { await api("/api/jobs", {method: "POST", body: fd}); files = []; $("#title").value = ""; drawFiles(); loadToolRecent(); window.Island ? Island.refresh() : toast("Task started", "ok"); }
   catch (err) { toast("Upload failed: " + err.message); }
   go.textContent = "Start"; go.disabled = !files.length || toolOff();
