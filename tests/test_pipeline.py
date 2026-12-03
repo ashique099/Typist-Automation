@@ -391,3 +391,37 @@ def test_class_ppt(tmp_path):
     assert "▪ रासायनिक समीकरण :-" in " ".join(texts) and "2MgO" in " ".join(texts) and 'baseline="-25000"' in xml
     assert 'val="FF00FF"' in xml and 'val="00FF00"' in xml
     assert chem("Al2(SO4)3 + 2H2O") == "Al₂(SO₄)₃ + 2H₂O"
+
+
+def test_vector_text_labels(tmp_path):
+    """Figure labels come back as real text (SVG <text>, PPT text boxes), not traced shapes."""
+    pytest.importorskip("vtracer")
+    from PIL import Image, ImageDraw, ImageFont
+    from typist import figtext, vectorize
+    if not figtext.available():
+        pytest.skip("offline text reader not installed")
+    im = Image.new("RGB", (900, 600), "white")
+    d = ImageDraw.Draw(im)
+    d.rectangle((200, 150, 700, 450), outline="black", width=6)
+    font = ImageFont.load_default(size=72)
+    d.text((110, 90), "A", fill="black", font=font)
+    d.text((730, 90), "B", fill="black", font=font)
+    src = tmp_path / "fig.png"
+    im.save(src)
+    vectorize.convert([("fig.png", src)], tmp_path)
+    svg = (tmp_path / "vector.svg").read_text(encoding="utf-8")
+    labels = figtext.parse_svg_text(svg)
+    assert {lb.text for lb in labels} >= {"A", "B"}
+    from pptx import Presentation
+    texts = [sh.text_frame.text for sh in Presentation(tmp_path / "vector.pptx").slides[0].shapes if sh.has_text_frame]
+    assert "A" in texts and "B" in texts
+
+
+def test_vector_label_scripts():
+    from typist import figtext
+    comps = [(0, 0, 40, 60, 900), (44, 30, 20, 40, 300)]         # big B, smaller lower 1
+    assert figtext._scripts("B1", comps, 0, 70) == [("B", ""), ("1", "sub")]
+    svg = '<svg width="10" height="10">' + figtext.svg_text([figtext.Label(
+        "R2", 1, 9, 8, 6, runs=[("R", ""), ("2", "sub")])]) + "</svg>"
+    back = figtext.parse_svg_text(svg)[0]
+    assert back.text == "R2" and back.runs == [("R", ""), ("2", "sub")]

@@ -6,6 +6,8 @@ Outputs:
   * PPTX                      - one slide per image, the figure as native PowerPoint shapes
                                 (editable, sharp at any size, copy-paste into Word works too)
   * DOCX                      - every figure as an SVG picture (Word 2016 / 365) with a PNG fallback
+Text labels in the figure (A, B, N, S, B1 ...) are not traced: they are read offline and written
+back as real text (SVG <text>, editable PPT text boxes). See typist/figtext.py.
 
 style: "color"  - keeps the colours (a small clean palette, JPG noise removed)
        "bw"     - black line drawing (best for pen / pencil diagrams)
@@ -20,6 +22,8 @@ import zipfile
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageFilter, ImageOps
+
+from typist import figtext
 
 MAX_SIDE = 2400      # bigger photos are scaled down (tracing time grows fast)
 MIN_SIDE = 1000      # small screenshots are scaled up first: smoother curves
@@ -85,7 +89,10 @@ def _otsu(gray: Image.Image) -> int:
 
 def prepare(path, style="color", background="remove"):
     """-> (RGBA image ready for tracing, flat preview image used as the Word fallback)."""
-    im = _load(path)
+    return prepare_image(_load(path), style, background)
+
+
+def prepare_image(im: Image.Image, style="color", background="remove"):
     if style == "bw":
         g = ImageOps.autocontrast(im.convert("L").filter(ImageFilter.MedianFilter(3)), cutoff=1)
         t = _otsu(g)
@@ -124,7 +131,8 @@ def trace(img: Image.Image, style="color") -> str:
     buf = io.BytesIO()
     img.save(buf, "PNG")
     data = buf.getvalue()
-    common = dict(hierarchical="cutout",   # real holes, so a removed background stays see-through mode="spline", filter_speckle=4, corner_threshold=60,
+    common = dict(hierarchical="cutout",   # real holes, so a removed background stays see-through
+                  mode="spline", filter_speckle=4, corner_threshold=60,
                   length_threshold=4.0, max_iterations=10, splice_threshold=45, path_precision=2)
     if hasattr(vt, "Config"):           # vtracer 1.x
         cfg = vt.Config(clustering="binary" if style == "bw" else "color-cluster",
@@ -281,6 +289,28 @@ def _shapes_xml(w, h, shapes, left, top, scale, first_id, name):
             f'</a:xfrm></p:grpSpPr>{"".join(out)}</p:grpSp>'), sid
 
 
+def _text_xml(lb, left, top, scale, sid):
+    """Editable PowerPoint text box for one label, its baseline where the label was."""
+    from xml.sax.saxutils import escape
+    sz = max(100, round(lb.size * scale / 12700 * 100))          # hundredths of a point
+    asc = 0.891 * lb.size                                         # Times New Roman ascent, em
+    x = left + round(lb.x * scale)
+    y = top + round((lb.baseline - asc) * scale)
+    cx = round(max(lb.width, lb.size) * scale * 1.6)
+    cy = round(lb.size * 1.25 * scale)
+    b = ' b="1"' if lb.bold else ""
+    runs = "".join(
+        f'<a:r><a:rPr lang="en-US" sz="{sz}"{b} dirty="0"{" baseline=" + chr(34) + ("-25000" if k == "sub" else "30000") + chr(34) if k else ""}>'
+        f'<a:solidFill><a:srgbClr val="{lb.color}"/></a:solidFill>'
+        f'<a:latin typeface="{figtext.FONT}"/><a:cs typeface="{figtext.FONT}"/></a:rPr><a:t>{escape(t)}</a:t></a:r>'
+        for t, k in lb.runs)
+    return (f'<p:sp xmlns:p="{NS_P}" xmlns:a="{NS_A}"><p:nvSpPr><p:cNvPr id="{sid}" name="Text {escape(lb.text)}"/>'
+            f'<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/>'
+            f'<a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>'
+            f'<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:noAutofit/></a:bodyPr>'
+            f'<a:lstStyle/><a:p><a:pPr><a:lnSpc><a:spcPct val="100000"/></a:lnSpc></a:pPr>{runs}</a:p></p:txBody></p:sp>')
+
+
 def build_pptx(items, out, slide_w_in=13.333, slide_h_in=7.5):
     """items = [(title, svg text, dark slide?)] -> one slide per figure, figure centred, native shapes."""
     from lxml import etree
@@ -302,8 +332,10 @@ def build_pptx(items, out, slide_w_in=13.333, slide_h_in=7.5):
         scale = min(aw / w, ah / h)
         left = round((prs.slide_width - w * scale) / 2)
         top = round((prs.slide_height - h * scale) / 2)
-        xml, _ = _shapes_xml(w, h, shapes, left, top, scale, 2, (title or "Figure")[:60].replace('"', "'").replace("&", "and").replace("<", "").replace(">", ""))
+        xml, last = _shapes_xml(w, h, shapes, left, top, scale, 2, (title or "Figure")[:60].replace('"', "'").replace("&", "and").replace("<", "").replace(">", ""))
         slide.shapes._spTree.append(etree.fromstring(xml))
+        for n, lb in enumerate(figtext.parse_svg_text(svg), last + 1):
+            slide.shapes._spTree.append(etree.fromstring(_text_xml(lb, left, top, scale, n)))
     prs.save(out)
 
 
@@ -349,23 +381,27 @@ def build_docx(items, out):
 
 
 # -------------------------------------------------------------------- the task --
-def convert(files, outdir, style="color", background="remove", progress=lambda t: None):
+def convert(files, outdir, style="color", background="remove", progress=lambda t: None, read_text=True):
     """files = [(original name, path on disk)] -> dict of what was written in outdir."""
     outdir = Path(outdir)
     items = []
     for i, (name, path) in enumerate(files, 1):
         progress(f"Tracing image {i} of {len(files)}" if len(files) > 1 else "Tracing the image")
         try:
-            img, fallback = prepare(path, style, background)
+            im = _load(path)
         except OSError as e:
             raise ValueError(f"{name}: this image could not be opened. Please check the file and upload it again.") from e
+        # text labels: read offline, wiped from the picture, written back as real text
+        labels, clean = figtext.find(im, _border_colour(im)) if read_text else ([], im)
+        img, _ = prepare_image(clean, style, background)
+        _, fallback = prepare_image(im, style, background)     # Word's PNG fallback keeps the text
         svg = trace(img, style)
         if style == "bw" and background == "keep":
             svg = re.sub(r"(<svg\b[^>]*>)", r'\1<rect width="100%" height="100%" fill="#FFFFFF"/>', svg, count=1)
-        svg = svg_with_size(svg)
-        if "<path" not in svg:
+        svg = svg_with_size(figtext.add_to_svg(svg, labels))
+        if "<path" not in svg and not labels:
             raise ValueError(f"{name}: nothing to trace was found in this image.")
-        r, g, b = _border_colour(_load(path).resize((200, 200)))
+        r, g, b = _border_colour(im.resize((200, 200)))
         dark = style == "color" and background == "remove" and 0.299 * r + 0.587 * g + 0.114 * b < 90
         items.append((Path(name).stem, svg, fallback, dark))   # dark = traced from a black board
     progress("Building the PPT and Word files")

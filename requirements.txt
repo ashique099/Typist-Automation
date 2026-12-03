@@ -8,3 +8,4 @@ python-pptx>=1.0
 pillow>=10
 pypdf>=4.0  # pure-Python fallback when PyMuPDF's DLL is blocked
 vtracer>=0.6.11  # Image to Vector tool: offline tracing (prebuilt wheels for Windows and Linux)
+rapidocr_onnxruntime>=1.4  # Image to Vector: reads figure labels offline (models ship in the package) so they stay real text

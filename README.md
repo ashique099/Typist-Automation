@@ -18,6 +18,9 @@ After signing in, each typist sees a dashboard with three tools:
 4. **Image to Vector**: drop figure images (PNG/JPG); they are traced offline with VTracer
    (`typist/vectorize.py`, no API) into an SVG, a PPT with native editable shapes, and a Word file
    (SVG picture with PNG fallback). Options: Colour or Black and White, remove or keep the background.
+   Text labels in the figure (A, B, N, S, B1, R2, (b) ...) are not traced: they are read offline
+   (RapidOCR, `typist/figtext.py`), wiped from the picture and written back as real, editable text in
+   the same place, size and colour, with subscripts. Text it cannot read surely (e.g. Hindi) stays traced.
 
 Accounts, history and the **Admin panel** at `/admin` (`web/templates/admin.html`, data in `web/db.py`, SQLite in `DATA_DIR/typist.db`):
 
