@@ -188,6 +188,17 @@ def test_web_flow(client, tmp_path):
     import web.app as appmod
     assert "Claude" not in appmod.typist_error("ANTHROPIC_API_KEY is not set") and "Ashique Sir" in appmod.typist_error("anthropic.RateLimitError 429")
     assert appmod.typist_error("PDF is password protected") == "PDF is password protected"
+    # an empty Anthropic balance is not "this month's limit": typists get "unavailable", admin gets the real reason
+    import anthropic, httpx2 as httpx
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    low = anthropic.BadRequestError("Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.",
+                                    response=httpx.Response(400, request=req), body=None)
+    admin_msg = appmod.api_problem(low)
+    assert "no credits" in admin_msg and "console.anthropic.com" in admin_msg
+    typist_msg = appmod.typist_error(admin_msg)
+    assert "limit" not in typist_msg and "Ashique Sir" in typist_msg and "Claude" not in typist_msg
+    bad = anthropic.AuthenticationError("invalid x-api-key", response=httpx.Response(401, request=req), body=None)
+    assert "rejected" in appmod.api_problem(bad) and appmod.api_problem(ValueError("x")) is None
     r = c.post("/api/jobs", data={"task": "ppt"}, files=[("files", ("Notes.docx", notes))])
     assert r.status_code == 200  # PPT costs nothing, so it still runs
     # notices: admin writes, typists see only switched-on ones

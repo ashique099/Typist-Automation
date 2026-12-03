@@ -271,7 +271,7 @@
           </div>
           <label>Model for Each Tool</label>
           <div class="models" id="modelPick"></div>
-          <div class="hint">The key is saved only on this server PC (in the data folder), never in GitHub, and is never shown again in full. Get a key from console.anthropic.com → API keys. "Test connection" spends no tokens.</div>
+          <div class="hint">The key is saved only on this server PC (in the data folder), never in GitHub, and is never shown again in full. Get a key from console.anthropic.com → API keys. "Test Connection" also checks that the account has credits (it sends one tiny message, far below ₹0.01).</div>
         </div>
       </div>
       <div class="card"><h2>Budget &amp; Advanced</h2>
@@ -402,6 +402,7 @@ async function loadOverview() {
   const m = o.month, t = o.today, pct = o.budget_inr ? 100 * m.inr / o.budget_inr : 0;
   const alerts = [];
   if (!o.api_key) alerts.push(`<div class="alert err">The Claude API key is not set, so PDF and MCQ jobs cannot run. Add it in <a href="#" onclick="show('settings');return false">Settings → API Integration</a>.</div>`);
+  if (o.api_key && o.api_error) alerts.push(`<div class="alert err"><b>Last PDF/MCQ task failed at the Claude API</b> (${when(o.api_error.at)}): ${esc(o.api_error.msg)} Typists only see "Please contact Ashique Sir".</div>`);
   if (pct >= 100) alerts.push(`<div class="alert err">This month's budget is used up. PDF and MCQ jobs are blocked. Raise it in Settings if needed.</div>`);
   else if (pct >= 80) alerts.push(`<div class="alert">${Math.round(pct)}% of this month's budget is used.</div>`);
   $("#ovAlerts").innerHTML = alerts.join("");
