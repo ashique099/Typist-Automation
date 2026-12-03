@@ -3,7 +3,8 @@
 Typists log in with their own account and pick one of three tools:
   1. Panel PDF to Notes DOCX   (Claude reads the handwritten slides)
   2. DOCX to PPT               (no API cost: built from the notes text)
-  3. PPT / DOCX to MCQ Test    (Claude writes the MCQs; Word test + Objective PPT)  Every job is kept in the work
+  3. PPT / DOCX to MCQ Test    (Claude writes the MCQs; Word test + Objective PPT)
+  4. Image to Vector           (no API: figures traced offline into SVG / PPT shapes / Word)  Every job is kept in the work
 history with who uploaded it, its files and its real API cost.  The admin adds typists,
 picks the model, uploads PPT designs and sets the monthly budget.
 
@@ -36,6 +37,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from typist import mcq as mcqmod
 from typist import usage
+from typist import vectorize
 from typist.convert import build_docx, transcribe_all
 from typist.reader import read_parts
 from typist.pptkit import render_deck, render_mcq_deck, render_template_deck
@@ -59,7 +61,11 @@ PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentatio
 KINDS = {"notes": ("notes.docx", "", DOCX, "Notes DOCX"),
          "ppt": ("notes.pptx", "", PPTX, "PPT"),
          "test": ("test.docx", " - MCQ Test", DOCX, "MCQ Test DOCX"),
-         "objective": ("objective.pptx", " - Objective", PPTX, "Objective PPT")}
+         "objective": ("objective.pptx", " - Objective", PPTX, "Objective PPT"),
+         "vppt": ("vector.pptx", " - Vector", PPTX, "Vector PPT"),
+         "vdocx": ("vector.docx", " - Vector", DOCX, "Vector DOCX"),
+         "svg": ("vector.svg", "", "image/svg+xml", "SVG"),
+         "svgzip": ("vectors.zip", " - SVG", "application/zip", "SVG Files (ZIP)")}
 
 
 KEYFILE = DATA / "api_key.txt"   # saved from Admin > Settings; lives only on the server, never in git
@@ -315,7 +321,17 @@ TASKS = {  # dashboard card -> what it accepts
     "notes": {"label": "Panel PDF to Notes DOCX", "ext": (".pdf",), "ai": True},
     "ppt": {"label": "DOCX to PPT", "ext": (".docx",), "ai": False},
     "test": {"label": "PPT / DOCX to MCQ Test", "ext": (".docx", ".pptx"), "ai": True},
+    "vector": {"label": "Image to Vector", "ext": (".png", ".jpg", ".jpeg", ".bmp", ".webp"), "ai": False},
 }
+IMAGE_MAGIC = (b"\x89PNG", b"\xff\xd8", b"BM", b"RIFF")   # png, jpg, bmp, webp
+
+
+def _magic_ok(ext, data):
+    if ext == ".pdf":
+        return data.startswith(b"%PDF")
+    if ext in (".docx", ".pptx"):
+        return data.startswith(b"PK")
+    return data.startswith(IMAGE_MAGIC)
 
 
 def _make_ppt(parts, out, tpl, logo, title, colors=None, design="", head=None):
@@ -347,6 +363,13 @@ def run_job(jid, keep_cost=False):
         db.update_job(jid, status="running", step="Starting", started=time.time(),
                       model=meter.model if TASKS[task]["ai"] else "")
         files = [(f, d / "input" / f"{i:02d}{Path(f).suffix.lower()}") for i, f in enumerate(m["files"])]
+        if task == "vector":   # offline tracing, no API
+            outputs.update(dict.fromkeys(vectorize.convert(
+                files, d, opts.get("style", "color"), opts.get("background", "remove"),
+                progress=lambda t: save_usage(step=t)),
+                _safe_name(m["title"] or Path(m["files"][0]).stem, "Figure")))
+            save_usage(status="done", step="Ready", finished=time.time())
+            return
         if task == "notes":
             stats = {}
             parts = transcribe_all(files, progress=lambda t: save_usage(step=t), stats=stats)
@@ -392,7 +415,8 @@ def run_job(jid, keep_cost=False):
 @app.post("/api/jobs")
 async def create_job(request: Request, files: list[UploadFile] = File(...), task: str = Form("notes"),
                      title: str = Form(""), ppt_template: str = Form(""), mcq_count: int = Form(50),
-                     ppt_colors: str = Form(""), ppt_header: str = Form("")):
+                     ppt_colors: str = Form(""), ppt_header: str = Form(""),
+                     vec_style: str = Form("color"), vec_background: str = Form("remove")):
     u = need_user(request)
     if task not in TASKS:
         raise HTTPException(400, "Unknown task.")
@@ -413,8 +437,7 @@ async def create_job(request: Request, files: list[UploadFile] = File(...), task
             name = Path(f.filename or f"part{i + 1}").name
             ext = Path(name).suffix.lower()
             data = await f.read()
-            magic = b"%PDF" if ext == ".pdf" else b"PK"
-            if ext not in spec["ext"] or not data.startswith(magic):
+            if ext not in spec["ext"] or not _magic_ok(ext, data):
                 raise HTTPException(400, f"{name}: please upload {' or '.join(e[1:].upper() for e in spec['ext'])} files only.")
             if len(data) > MAX_MB * 1024 * 1024:
                 raise HTTPException(400, f"{name} is larger than {MAX_MB} MB.")
@@ -438,6 +461,9 @@ async def create_job(request: Request, files: list[UploadFile] = File(...), task
                 opts["colors"] = chosen
         except (ValueError, TypeError, AttributeError):
             pass
+    if task == "vector":
+        opts["style"] = vec_style if vec_style in ("color", "bw") else "color"
+        opts["background"] = vec_background if vec_background in ("remove", "keep") else "remove"
     if task == "test":
         opts["mcq_count"] = max(5, min(int(mcq_count or 50), 150))
     db.add_job(jid, u["id"], title.strip()[:120], names, opts)
