@@ -7,3 +7,4 @@ python-multipart>=0.0.9
 python-pptx>=1.0
 pillow>=10
 pypdf>=4.0  # pure-Python fallback when PyMuPDF's DLL is blocked
+vtracer>=0.6.11  # Image to Vector tool: offline tracing (prebuilt wheels for Windows and Linux)
