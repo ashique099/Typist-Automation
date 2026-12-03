@@ -15,6 +15,9 @@ After signing in, each typist sees a dashboard with three tools:
    the chosen PPT design. No API call, so it is free.
 3. **PPT or DOCX to MCQ Test**: drop notes or slides; Claude writes the MCQs (`typist/mcq.py`), answers
    are spread evenly over options 1-4, output is the Word table test plus an Objective PPT.
+4. **Image to Vector**: drop figure images (PNG/JPG); they are traced offline with VTracer
+   (`typist/vectorize.py`, no API) into an SVG, a PPT with native editable shapes, and a Word file
+   (SVG picture with PNG fallback). Options: Colour or Black and White, remove or keep the background.
 
 Accounts, history and the **Admin panel** at `/admin` (`web/templates/admin.html`, data in `web/db.py`, SQLite in `DATA_DIR/typist.db`):
 

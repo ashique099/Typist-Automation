@@ -7,7 +7,7 @@
    Click the pill to open the panel: system status, running jobs and the recent updates feed. */
 (function () {
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-  const SHORT = {notes: "Notes", ppt: "PPT", test: "MCQ Test"};
+  const SHORT = {notes: "Notes", ppt: "PPT", test: "MCQ Test", vector: "Vector"};
   const ICON = {ok: "✓", err: "!", warn: "!", info: "i", run: "↻", queue: "⏳", off: "⚡"};
   const ss = {get(k) { try { return JSON.parse(sessionStorage.getItem("isl." + k)); } catch (e) { return null; } },
               set(k, v) { try { sessionStorage.setItem("isl." + k, JSON.stringify(v)); } catch (e) {} }};
@@ -38,6 +38,9 @@
     m = s.match(/PDF (\d+)\/(\d+)/);
     if (m) return ((+m[1] - 1) / (+m[2])) * 0.95 + 0.01;
     if (/Building the Word notes|Building the PPT/.test(s)) return 0.97;
+    m = s.match(/Tracing image (\d+) of (\d+)/);
+    if (m) return ((+m[1] - 1) / (+m[2])) * 0.9 + 0.05;
+    if (/Tracing the image/.test(s)) return 0.4;
     if (/Writing \d+ MCQs/.test(s)) return 0.5;
     if (/Reading files/.test(s)) return 0.08;
     if (/Starting/.test(s)) return 0.02;

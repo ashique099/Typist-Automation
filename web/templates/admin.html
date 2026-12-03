@@ -52,11 +52,11 @@
   .pill.done { background:#e5f4ec; color:var(--green) } .pill.failed { background:#fdecec; color:var(--red) } .pill.running, .pill.queued { background:var(--soft); color:var(--blue) }
   .pill.admin { background:#f3e8fd; color:#6b21a8 } .pill.typist { background:#eef0f3; color:var(--muted) } .pill.off { background:#fdecec; color:var(--red) }
   .kind { font-size:11px; font-weight:700; letter-spacing:.04em }
-  .kind.notes { color:var(--red) } .kind.ppt { color:var(--blue) } .kind.test { color:var(--green) }
+  .kind.notes { color:var(--red) } .kind.ppt { color:var(--blue) } .kind.test { color:var(--green) } .kind.vector { color:#6B3FA0 }
   .small { color:var(--muted); font-size:12px; margin-top:3px; word-break:break-word }
   .dls { display:flex; flex-wrap:wrap; gap:6px }
   .dl { font-size:12px; font-weight:600; padding:5px 9px; border-radius:6px; text-decoration:none; color:#fff; background:var(--red); white-space:nowrap }
-  .dl.ppt, .dl.objective { background:var(--blue) } .dl.test { background:var(--green) }
+  .dl.ppt, .dl.objective { background:var(--blue) } .dl.test { background:var(--green) } .dl.vppt { background:var(--blue) } .dl.svg, .dl.svgzip { background:#6B3FA0 }
   .btn { display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border:0; border-radius:8px; background:var(--navy); color:#fff; font-size:14px; font-weight:600; cursor:pointer; text-decoration:none; font-family:inherit; white-space:nowrap }
   .btn:hover { background:var(--blue) } .btn.ghost:hover { background:var(--soft) } .btn.danger:hover { background:#fdecec }
   .btn:disabled { opacity:.5; cursor:default } .btn.ghost { background:#fff; color:var(--text); border:1px solid var(--line) } .btn.sm { padding:5px 10px; font-size:12px }
@@ -200,7 +200,7 @@
       <div class="card">
         <div class="filters">
           <select id="hUser"><option value="0">All Typists</option></select>
-          <select id="hTask"><option value="">All Tools</option><option value="notes">PDF to Notes</option><option value="ppt">DOCX to PPT</option><option value="test">MCQ Test</option></select>
+          <select id="hTask"><option value="">All Tools</option><option value="notes">PDF to Notes</option><option value="ppt">DOCX to PPT</option><option value="test">MCQ Test</option><option value="vector">Image to Vector</option></select>
           <select id="hStatus"><option value="">Any Status</option><option value="done">Ready</option><option value="running">Running</option><option value="failed">Failed</option></select>
           <select id="hMonth"><option value="">All Time</option></select>
           <input id="hQ" type="search" placeholder="Search chapter or file name">
@@ -271,7 +271,7 @@
           </div>
           <label>Model for Each Tool</label>
           <div class="models" id="modelPick"></div>
-          <div class="hint">The key is saved only on this server PC (in the data folder), never in GitHub, and is never shown again in full. Get a key from console.anthropic.com → API keys. "Test connection" spends no tokens.</div>
+          <div class="hint">The key is saved only on this server PC (in the data folder), never in GitHub, and is never shown again in full. Get a key from console.anthropic.com → API keys. "Test Connection" also checks that the account has credits (it sends one tiny message, far below ₹0.01).</div>
         </div>
       </div>
       <div class="card"><h2>Budget &amp; Advanced</h2>
@@ -309,7 +309,7 @@ const ago = t => { if (!t) return "never"; const s = Date.now() / 1000 - t;
   return s < 120 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " days ago"; };
 const dur = j => !(j.finished && j.started) ? "" : j.finished - j.started < 60 ? "under 1 min" : Math.round((j.finished - j.started) / 60) + " min";
 const STATUS = {queued:"Queued", running:"Running", done:"Ready", failed:"Failed"};
-const TASKS = {notes: "PDF to Notes", ppt: "DOCX to PPT", test: "MCQ Test"};
+const TASKS = {notes: "PDF to Notes", ppt: "DOCX to PPT", test: "MCQ Test", vector: "Image to Vector"};
 const empty = (n, t) => `<tr><td colspan="${n}" class="empty">${t}</td></tr>`;
 let ME = null, USERS = [], hPage = 1;
 function toast(t, kind) {
@@ -402,6 +402,7 @@ async function loadOverview() {
   const m = o.month, t = o.today, pct = o.budget_inr ? 100 * m.inr / o.budget_inr : 0;
   const alerts = [];
   if (!o.api_key) alerts.push(`<div class="alert err">The Claude API key is not set, so PDF and MCQ jobs cannot run. Add it in <a href="#" onclick="show('settings');return false">Settings → API Integration</a>.</div>`);
+  if (o.api_key && o.api_error) alerts.push(`<div class="alert err"><b>Last PDF/MCQ task failed at the Claude API</b> (${when(o.api_error.at)}): ${esc(o.api_error.msg)} Typists only see "Please contact Ashique Sir".</div>`);
   if (pct >= 100) alerts.push(`<div class="alert err">This month's budget is used up. PDF and MCQ jobs are blocked. Raise it in Settings if needed.</div>`);
   else if (pct >= 80) alerts.push(`<div class="alert">${Math.round(pct)}% of this month's budget is used.</div>`);
   $("#ovAlerts").innerHTML = alerts.join("");
@@ -414,11 +415,11 @@ async function loadOverview() {
     <div class="kpi"><div class="k">Output This Month</div><div class="v">${num(m.pages)} <small style="font-size:14px;font-weight:600">pages</small></div>
       <div class="s">${num(m.pages - m.sent)} repeats skipped · ${num(m.mcqs)} MCQs</div></div>`;
   drawChart(o.series);
-  const tools = {notes: {}, ppt: {}, test: {}}; o.by_tool.forEach(r => tools[r.task] = r);
+  const tools = {notes: {}, ppt: {}, test: {}, vector: {}}; o.by_tool.forEach(r => tools[r.task] = r);
   const rate = m.usd ? m.inr / m.usd : 0;
-  $("#byTool").innerHTML = Object.entries(tools).map(([k, r]) => `<tr><td><span class="kind ${k}">${esc(o.labels[k])}</span></td>
+  $("#byTool").innerHTML = Object.entries(tools).map(([k, r]) => `<tr><td><span class="kind ${k}">${esc(o.labels[k] || TASKS[k])}</span></td>
     <td class="n">${num(r.jobs)}</td><td class="n small">${k === "notes" ? num(r.pages) + " pages" : k === "test" ? num(r.mcqs) + " MCQs" : "–"}</td>
-    <td class="n">${k === "ppt" ? "Free" : inr((r.usd || 0) * rate)}</td></tr>`).join("");
+    <td class="n">${k === "ppt" || k === "vector" ? "Free" : inr((r.usd || 0) * rate)}</td></tr>`).join("");
   $("#ovUsers").innerHTML = o.users.map(u => `<tr><td><b>${esc(u.name)}</b> ${u.active ? "" : '<span class="pill off">Disabled</span>'}<div class="small">${esc(u.username)}</div></td>
     <td class="n">${num(u.jobs)}</td><td class="n hm">${num(u.pages)}</td><td class="n hm">${num(u.mcqs)}</td><td class="n">${inr(u.inr)}</td>
     <td class="hm small">${u.last_job ? ago(u.last_job) : "–"}</td></tr>`).join("") || empty(6, "No typists yet.");

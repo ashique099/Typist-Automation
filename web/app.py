@@ -3,7 +3,8 @@
 Typists log in with their own account and pick one of three tools:
   1. Panel PDF to Notes DOCX   (Claude reads the handwritten slides)
   2. DOCX to PPT               (no API cost: built from the notes text)
-  3. PPT / DOCX to MCQ Test    (Claude writes the MCQs; Word test + Objective PPT)  Every job is kept in the work
+  3. PPT / DOCX to MCQ Test    (Claude writes the MCQs; Word test + Objective PPT)
+  4. Image to Vector           (no API: figures traced offline into SVG / PPT shapes / Word)  Every job is kept in the work
 history with who uploaded it, its files and its real API cost.  The admin adds typists,
 picks the model, uploads PPT designs and sets the monthly budget.
 
@@ -36,6 +37,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from typist import mcq as mcqmod
 from typist import usage
+from typist import vectorize
 from typist.convert import build_docx, transcribe_all
 from typist.reader import read_parts
 from typist.pptkit import render_deck, render_mcq_deck, render_template_deck
@@ -59,7 +61,11 @@ PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentatio
 KINDS = {"notes": ("notes.docx", "", DOCX, "Notes DOCX"),
          "ppt": ("notes.pptx", "", PPTX, "PPT"),
          "test": ("test.docx", " - MCQ Test", DOCX, "MCQ Test DOCX"),
-         "objective": ("objective.pptx", " - Objective", PPTX, "Objective PPT")}
+         "objective": ("objective.pptx", " - Objective", PPTX, "Objective PPT"),
+         "vppt": ("vector.pptx", " - Vector", PPTX, "Vector PPT"),
+         "vdocx": ("vector.docx", " - Vector", DOCX, "Vector DOCX"),
+         "svg": ("vector.svg", "", "image/svg+xml", "SVG"),
+         "svgzip": ("vectors.zip", " - SVG", "application/zip", "SVG Files (ZIP)")}
 
 
 KEYFILE = DATA / "api_key.txt"   # saved from Admin > Settings; lives only on the server, never in git
@@ -315,7 +321,17 @@ TASKS = {  # dashboard card -> what it accepts
     "notes": {"label": "Panel PDF to Notes DOCX", "ext": (".pdf",), "ai": True},
     "ppt": {"label": "DOCX to PPT", "ext": (".docx",), "ai": False},
     "test": {"label": "PPT / DOCX to MCQ Test", "ext": (".docx", ".pptx"), "ai": True},
+    "vector": {"label": "Image to Vector", "ext": (".png", ".jpg", ".jpeg", ".bmp", ".webp"), "ai": False},
 }
+IMAGE_MAGIC = (b"\x89PNG", b"\xff\xd8", b"BM", b"RIFF")   # png, jpg, bmp, webp
+
+
+def _magic_ok(ext, data):
+    if ext == ".pdf":
+        return data.startswith(b"%PDF")
+    if ext in (".docx", ".pptx"):
+        return data.startswith(b"PK")
+    return data.startswith(IMAGE_MAGIC)
 
 
 def _make_ppt(parts, out, tpl, logo, title, colors=None, design="", head=None):
@@ -347,6 +363,13 @@ def run_job(jid, keep_cost=False):
         db.update_job(jid, status="running", step="Starting", started=time.time(),
                       model=meter.model if TASKS[task]["ai"] else "")
         files = [(f, d / "input" / f"{i:02d}{Path(f).suffix.lower()}") for i, f in enumerate(m["files"])]
+        if task == "vector":   # offline tracing, no API
+            outputs.update(dict.fromkeys(vectorize.convert(
+                files, d, opts.get("style", "color"), opts.get("background", "remove"),
+                progress=lambda t: save_usage(step=t)),
+                _safe_name(m["title"] or Path(m["files"][0]).stem, "Figure")))
+            save_usage(status="done", step="Ready", finished=time.time())
+            return
         if task == "notes":
             stats = {}
             parts = transcribe_all(files, progress=lambda t: save_usage(step=t), stats=stats)
@@ -384,15 +407,47 @@ def run_job(jid, keep_cost=False):
             except Exception:
                 traceback.print_exc()
         save_usage(status="done", step="Ready", finished=time.time())
+        if TASKS[task]["ai"]:
+            db.set_setting("last_api_error", "")   # a good run clears the admin warning
     except Exception as e:
         traceback.print_exc()
-        save_usage(status="failed", step="Failed", error=str(e)[:500], finished=time.time())
+        problem = api_problem(e)
+        if problem:   # remember it so the admin overview can show a red warning
+            db.set_setting("last_api_error", json.dumps({"msg": problem, "at": time.time()}))
+        save_usage(status="failed", step="Failed", error=(problem or str(e))[:500], finished=time.time())
+
+
+def api_problem(e):
+    """Plain admin-side wording for errors from the Claude API, or None if it is not an API error."""
+    import anthropic
+    raw = str(getattr(e, "message", None) or e)[:300]
+    if isinstance(e, anthropic.AuthenticationError):
+        return "Claude API: the API key was rejected (wrong or revoked). Save a new key in Admin > Settings > API Integration."
+    if isinstance(e, anthropic.BadRequestError) and re.search(r"credit balance|billing|purchase credits", raw, re.I):
+        return ("Claude API: the Anthropic account has no credits (credit balance too low). Add credits at "
+                "console.anthropic.com > Settings > Billing, then press Retry in Work History.")
+    if isinstance(e, anthropic.PermissionDeniedError):
+        return f"Claude API: the key has no access to the chosen model. Pick another model in Settings. ({raw})"
+    if isinstance(e, anthropic.NotFoundError):
+        return f"Claude API: the chosen model was not found for this account. Pick another model in Settings. ({raw})"
+    if isinstance(e, anthropic.RateLimitError):
+        return f"Claude API: rate limit reached (too many requests or tokens per minute). Retry in a few minutes. ({raw})"
+    if isinstance(e, anthropic.APIConnectionError):
+        return "Claude API: could not reach api.anthropic.com. Check the server's internet connection."
+    if isinstance(e, anthropic.APIStatusError):
+        if e.status_code >= 500:
+            return f"Claude API: Anthropic's servers are busy or down (error {e.status_code}). Retry later."
+        return f"Claude API error {e.status_code}: {raw}"
+    if isinstance(e, anthropic.APIError):
+        return f"Claude API error: {raw}"
+    return None
 
 
 @app.post("/api/jobs")
 async def create_job(request: Request, files: list[UploadFile] = File(...), task: str = Form("notes"),
                      title: str = Form(""), ppt_template: str = Form(""), mcq_count: int = Form(50),
-                     ppt_colors: str = Form(""), ppt_header: str = Form("")):
+                     ppt_colors: str = Form(""), ppt_header: str = Form(""),
+                     vec_style: str = Form("color"), vec_background: str = Form("remove")):
     u = need_user(request)
     if task not in TASKS:
         raise HTTPException(400, "Unknown task.")
@@ -413,8 +468,7 @@ async def create_job(request: Request, files: list[UploadFile] = File(...), task
             name = Path(f.filename or f"part{i + 1}").name
             ext = Path(name).suffix.lower()
             data = await f.read()
-            magic = b"%PDF" if ext == ".pdf" else b"PK"
-            if ext not in spec["ext"] or not data.startswith(magic):
+            if ext not in spec["ext"] or not _magic_ok(ext, data):
                 raise HTTPException(400, f"{name}: please upload {' or '.join(e[1:].upper() for e in spec['ext'])} files only.")
             if len(data) > MAX_MB * 1024 * 1024:
                 raise HTTPException(400, f"{name} is larger than {MAX_MB} MB.")
@@ -438,6 +492,9 @@ async def create_job(request: Request, files: list[UploadFile] = File(...), task
                 opts["colors"] = chosen
         except (ValueError, TypeError, AttributeError):
             pass
+    if task == "vector":
+        opts["style"] = vec_style if vec_style in ("color", "bw") else "color"
+        opts["background"] = vec_background if vec_background in ("remove", "keep") else "remove"
     if task == "test":
         opts["mcq_count"] = max(5, min(int(mcq_count or 50), 150))
     db.add_job(jid, u["id"], title.strip()[:120], names, opts)
@@ -454,9 +511,9 @@ def typist_error(msg: str) -> str:
     """Typists never see technical wording (API, Claude, model, budget...)."""
     if not msg or not _TECH.search(msg):
         return msg
-    if re.search(r"budget|credit|billing", msg, re.I):
+    if re.search(r"monthly budget|month's budget", msg, re.I):   # the app's own spending cap only
         return f"This month's limit for Notes and MCQ is reached. Please contact {CONTACT}."
-    if re.search(r"api[ _-]?key|ANTHROPIC_API_KEY|authentication", msg, re.I):
+    if re.search(r"api[ _-]?key|ANTHROPIC_API_KEY|authentication|credit|billing", msg, re.I):
         return f"Notes and MCQ generation are temporarily unavailable. Please contact {CONTACT}."
     return f"The server could not finish this task. Please try again, or contact {CONTACT} if it keeps happening."
 
@@ -534,6 +591,10 @@ def admin_overview(request: Request):
     o = db.overview(rate)
     o["budget_inr"] = float(s["monthly_budget_inr"])
     o["api_key"] = bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
+    try:
+        o["api_error"] = json.loads(s.get("last_api_error") or "null")
+    except ValueError:
+        o["api_error"] = None
     o["models"] = {"notes": usage.MODELS.get(s["model"], s["model"]),
                    "mcq": usage.MODELS.get(s["mcq_model"], s["mcq_model"]), "effort": s["effort"]}
     o["labels"] = {k: v["label"] for k, v in TASKS.items()}
@@ -748,7 +809,8 @@ def delete_api_key(request: Request):
 
 @app.post("/api/admin/apikey/test")
 def test_api_key(request: Request):
-    """Checks the key and each chosen model with a free models lookup (no tokens are spent)."""
+    """Checks the key and each chosen model (free lookup), then sends one tiny Haiku message so a
+    zero credit balance shows up here and not only when a typist's task fails (costs far below ₹0.01)."""
     need_admin(request)
     k = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not k:
@@ -759,6 +821,11 @@ def test_api_key(request: Request):
         c = anthropic.Anthropic(api_key=k, max_retries=1, timeout=20)
         for m in {s["model"], s["mcq_model"]}:
             c.models.retrieve(m)
+        c.messages.create(model="claude-haiku-5-5", max_tokens=16, thinking={"type": "disabled"},
+                          output_config={"effort": "low"},
+                          messages=[{"role": "user", "content": "Hi"}])
+    except anthropic.BadRequestError as e:
+        raise HTTPException(400, api_problem(e) or f"Anthropic error: {str(e)[:200]}")
     except anthropic.AuthenticationError:
         raise HTTPException(400, "The key was rejected by Anthropic (wrong or revoked key).")
     except anthropic.PermissionDeniedError:
@@ -769,6 +836,7 @@ def test_api_key(request: Request):
         raise HTTPException(400, "Could not reach api.anthropic.com. Check the PC's internet connection.")
     except anthropic.APIError as e:
         raise HTTPException(400, f"Anthropic error: {str(e)[:200]}")
+    db.set_setting("last_api_error", "")
     return {"ok": True, "models": [usage.MODELS.get(m, m) for m in {s["model"], s["mcq_model"]}]}
 
 
