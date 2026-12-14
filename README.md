@@ -49,6 +49,13 @@ Run it:
   -e ANTHROPIC_API_KEY=... -v typist-data:/data typist`
 * **Dev**: `pip install -r requirements.txt && uvicorn web.app:app --reload`
 
+**Check the API key**: double-click `test-api-key.bat` (or `python test_api_key.py`). It uses the key
+from `settings.bat`, else the one saved in Admin > Settings, else asks you to paste one
+(`--ask` always asks). It sends one tiny Haiku message, checks the Notes/MCQ models chosen in Admin,
+and explains any error (wrong key, shortened `...` key, no credits, blocked network). Only built-in
+Python is needed. The website itself strips quotes, spaces and `Bearer ` from a pasted key and
+ignores the `settings.bat` placeholder.
+
 Command line, same pipeline: `python -m typist.convert p1.pdf p2.pdf -o Notes.docx --save-json b.json`
 (`--from-json b.json` re-renders without calling the API). Tests: `pytest tests` (offline).
 
