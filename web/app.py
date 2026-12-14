@@ -63,12 +63,43 @@ KINDS = {"notes": ("notes.docx", "", DOCX, "Notes DOCX"),
 
 
 KEYFILE = DATA / "api_key.txt"   # saved from Admin > Settings; lives only on the server, never in git
-BAT_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()  # key that came from settings.bat (if any)
+
+
+def clean_key(raw: str) -> str:
+    """Removes the usual copy-paste mistakes: spaces, quotes, a "Bearer " prefix, line breaks."""
+    key = (raw or "").strip().strip('"').strip("'").strip()
+    if key.lower().startswith("bearer "):
+        key = key[7:].strip()
+    return "".join(key.split())
+
+
+def key_problem(key: str) -> str:
+    """Why a pasted key cannot be a real Claude API key ("" when it looks fine)."""
+    if not key:
+        return "No key was pasted."
+    if "..." in key or "…" in key:
+        return ("This is the shortened key shown on the keys page, not the full key. "
+                "Create a new key at platform.claude.com and copy it in full.")
+    if not key.startswith("sk-ant-"):
+        return "That does not look like a Claude API key (it starts with sk-ant-)."
+    if len(key) < 40:
+        return "The key looks too short, it was probably cut off while copying. Copy it again in full."
+    return ""
+
+
+# Key that came from settings.bat (if any). The settings.bat placeholder ("yahan-apni-key") or a
+# key with quotes/spaces around it would otherwise be sent as-is and fail with 401.
+BAT_KEY = clean_key(os.environ.get("ANTHROPIC_API_KEY", ""))
+if key_problem(BAT_KEY):
+    BAT_KEY = ""
+    os.environ.pop("ANTHROPIC_API_KEY", None)
+else:
+    os.environ["ANTHROPIC_API_KEY"] = BAT_KEY
 
 
 def _load_key_file():
     try:
-        k = KEYFILE.read_text(encoding="utf-8").strip()
+        k = clean_key(KEYFILE.read_text(encoding="utf-8"))
     except OSError:
         return
     if k:
@@ -755,9 +786,10 @@ def admin_delete_notice(nid: int, request: Request):
 @app.post("/api/admin/apikey")
 def save_api_key(request: Request, key: str = Form("")):
     need_admin(request)
-    key = key.strip()
-    if not key.startswith("sk-ant-") or len(key) < 30 or any(c.isspace() for c in key):
-        raise HTTPException(400, "That does not look like a Claude API key (it starts with sk-ant-).")
+    key = clean_key(key)
+    problem = key_problem(key)
+    if problem:
+        raise HTTPException(400, problem)
     DATA.mkdir(parents=True, exist_ok=True)
     KEYFILE.write_text(key, encoding="utf-8")
     try:

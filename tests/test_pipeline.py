@@ -51,7 +51,7 @@ def test_pdf_pages_without_pymupdf(tmp_path, monkeypatch):
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-" + "x" * 40)
     import importlib
     import typist.transcribe as tr
     calls = iter(PARTS)
